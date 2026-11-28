@@ -49,7 +49,11 @@ function CatalogDetail({ item, sources, data, today, open, close, submit }) {
     }
   }
 
-  return <Dialog title={item.name} icon={CookingPot} onClose={close}>
+  return <Dialog title={item.name} icon={CookingPot} onClose={close} actions={<>
+    {!saved && <Button tone="secondary" disabled={working} onClick={() => apply('save')}>Save recipe</Button>}
+    <Button tone="secondary" icon={CalendarBlank} disabled={working} onClick={() => apply('plan')}>Plan meal</Button>
+    <Button icon={Basket} disabled={working} onClick={() => apply('shop')}>Add ingredients</Button>
+  </>}>
     <div className="recipe-detail-intro"><div><strong>{item.minutes} min · Serves {item.servings}</strong>
       <p>{item.collection === 'Ghanaian' ? `Ghana · ${item.family}` : item.origin}</p></div></div>
     <div className="recipe-detail-section"><h2>Ingredients</h2>
@@ -63,11 +67,6 @@ function CatalogDetail({ item, sources, data, today, open, close, submit }) {
       </li>)}</ul>
     </div>}
     {error && <p className="inline-error" role="alert">{error}</p>}
-    <footer className="dialog-actions">
-      {!saved && <Button tone="secondary" disabled={working} onClick={() => apply('save')}>Save recipe</Button>}
-      <Button tone="secondary" icon={CalendarBlank} disabled={working} onClick={() => apply('plan')}>Plan meal</Button>
-      <Button icon={Basket} disabled={working} onClick={() => apply('shop')}>Add ingredients</Button>
-    </footer>
   </Dialog>;
 }
 

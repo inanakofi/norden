@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CalendarBlank, Plus } from '@phosphor-icons/react';
-import { Button, Dialog, PageHeading } from './ui.jsx';
+import { Button, Dialog, FormField, PageHeading } from './ui.jsx';
 import { ConfirmRemove, Field, PrivatePage, PrivateTabs, RecordActions, usePrivateData } from './private-ui.jsx';
 import { privateRequest } from './private-api.js';
 import { fromKey, shortDate } from './dates.js';
@@ -83,7 +83,7 @@ function FinanceDetails({ auth, today }) {
     </section> : <>
       <div className="private-toolbar">
         <PrivateTabs label="Finance views" items={sections} current={section} onChange={setSection} />
-        {['Budget', 'Expenses'].includes(section) && <Field label="Month" name="month" type="month"
+        {['Budget', 'Expenses'].includes(section) && <Field label="Month" name="month" type="month" required={false}
           min="1900-01" max="2199-12" value={month} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} />}
       </div>
       {section === 'Budget' && <>
@@ -211,21 +211,37 @@ function FinanceForm({ model, data, today, month, close, save }) {
     {kind === 'budget' && entry.category && <input name="category" type="hidden" value={entry.category} />}
     {kind === 'budget' && amount(entry.cents, 'Monthly limit')}
     {kind === 'expense' && <>
-      <Field label="Purchase date" name="day" type="date" value={entry.day || model.day || today} />
-      {amount(entry.cents, 'Total paid')}
+      <div className="form-columns">
+        <Field label="Purchase date" name="day" type="date" value={entry.day || model.day || today} />
+        {amount(entry.cents, 'Total paid')}
+      </div>
       <TripField data={data} tripId={selectedTrip} currentExpenseId={entry.id} archived={archivedTrip} />
       <Field label="Notes" name="notes" type="textarea" value={entry.notes} required={false} />
     </>}
-    {kind === 'bill' && <><Field label="Due date" name="day" type="date" value={entry.day || today} />
-      {amount(entry.expected_cents, 'Expected amount')}</>}
-    {kind === 'payment' && <><p>{entry.name}</p><Field label="Date paid" name="day" type="date" value={entry.paid_day || today} />
-      {amount(entry.paid_cents ?? entry.expected_cents, 'Actual amount paid')}</>}
+    {kind === 'bill' && <div className="form-columns">
+      <Field label="Due date" name="day" type="date" value={entry.day || today} />
+      {amount(entry.expected_cents, 'Expected amount')}
+    </div>}
+    {kind === 'payment' && <>
+      <p>{entry.name}</p>
+      <div className="form-columns">
+        <Field label="Date paid" name="day" type="date" value={entry.paid_day || today} />
+        {amount(entry.paid_cents ?? entry.expected_cents, 'Actual amount paid')}
+      </div>
+    </>}
     {kind === 'subscription' && <>
-      {amount(entry.cents, 'Price per renewal')}
-      <label className="form-field"><span>Billing interval</span><select name="months" defaultValue={entry.months || 1}>
-        {Object.entries(intervals).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
-      <Field label="Next renewal" name="day" type="date" value={entry.day || today} />
-      <Field label="Remind me days before" name="reminder_days" type="number" min="0" max="30" value={entry.reminder_days ?? 7} />
+      <div className="form-columns">
+        {amount(entry.cents, 'Price per renewal')}
+        <FormField label="Billing interval">
+          <select name="months" defaultValue={entry.months || 1}>
+            {Object.entries(intervals).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+          </select>
+        </FormField>
+      </div>
+      <div className="form-columns">
+        <Field label="Next renewal" name="day" type="date" value={entry.day || today} />
+        <Field label="Remind me days before" name="reminder_days" type="number" min="0" max="30" value={entry.reminder_days ?? 7} />
+      </div>
       <Field label="Price effective date" name="price_day" type="date" value={today} />
       <label className="private-checkbox"><input type="checkbox" name="active" defaultChecked={entry.active !== 0} /> Active subscription</label>
       <Field label="Notes" name="notes" type="textarea" value={entry.notes} required={false} />
@@ -234,11 +250,11 @@ function FinanceForm({ model, data, today, month, close, save }) {
 }
 
 function TripField({ data, tripId, archived, currentExpenseId }) {
-  return <label className="form-field"><span>Shopping trip</span><select name="trip_id" defaultValue={tripId || ''}>
+  return <FormField label="Shopping trip"><select name="trip_id" defaultValue={tripId || ''}>
     <option value="">No linked trip</option>
     {archived && <option value={tripId}>Previously linked trip</option>}
     {data.trips.filter((trip) => !trip.expense_id || trip.expense_id === currentExpenseId).map((trip) => <option value={trip.id} key={trip.id}>
       {shortDate(trip.day)} · {trip.item_count} {trip.item_count === 1 ? 'item' : 'items'} · Trip {trip.id}
     </option>)}
-  </select></label>;
+  </select></FormField>;
 }

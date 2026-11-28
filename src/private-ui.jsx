@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { LockKey, PencilSimple, Trash } from '@phosphor-icons/react';
+import { Eye, EyeSlash, LockKey, PencilSimple, Trash, WarningCircle } from '@phosphor-icons/react';
 import { Button, Dialog, FormField, IconButton, PageHeading, SelectOptions } from './ui.jsx';
 import { privateRequest } from './private-api.js';
 
@@ -77,7 +77,8 @@ export function PasswordField({ name = 'password', fresh = false, label = 'Passw
       <input id={id} name={name} type={visible ? 'text' : 'password'} autoComplete={fresh ? 'new-password' : 'current-password'}
         required minLength={fresh ? 15 : undefined} maxLength={128} enterKeyHint="done" spellCheck={false}
         aria-describedby={fresh ? id + '-hint' : undefined} />
-      <Button tone="secondary" onClick={() => setVisible(!visible)} aria-controls={id}>{visible ? 'Hide' : 'Show'} password</Button>
+      <IconButton icon={visible ? EyeSlash : Eye} label={visible ? 'Hide password' : 'Show password'}
+        className="password-toggle" onClick={() => setVisible(!visible)} aria-controls={id} />
     </div>
     {fresh && <small id={id + '-hint'}>Use at least 15 characters.</small>}
   </div>;
@@ -111,7 +112,10 @@ function AccountAccess({ auth }) {
     <h2>{title}</h2>
     {mode === 'setup' && <p>Generate a one-time setup code on the server. Use it here to claim this installation.</p>}
     {mode === 'accept' && <p>Enter the username and one-time invitation code from your Norden owner.</p>}
-    {!auth.session.secure && <p className="private-note">This connection uses unencrypted HTTP. Use a trusted network, or open Norden over HTTPS.</p>}
+    {!auth.session.secure && <div className="auth-notice">
+      <WarningCircle size={20} aria-hidden="true" />
+      <p>This connection uses unencrypted HTTP. Use a trusted network, or open Norden over HTTPS.</p>
+    </div>}
     <form key={mode} className="private-form" method="post" onSubmit={submit}>
       <UsernameField />
       {mode === 'setup' && <Field label="Display name" name="display_name" autoComplete="name" maxLength={70} />}

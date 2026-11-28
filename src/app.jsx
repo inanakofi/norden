@@ -3,7 +3,7 @@ import {
   Archive, Basket, BookOpen, CalendarBlank, CalendarDots, CookingPot, DotsThree, Heartbeat, HouseLine, ListChecks, Moon, Notebook,
   Sun, UserCircle, Wallet, WifiHigh,
 } from '@phosphor-icons/react';
-import { dateKey, fromKey, longDate } from './dates.js';
+import { dateKey, fromKey, longDate, shortDate } from './dates.js';
 import { HouseholdDialog } from './forms.jsx';
 import { Button, IconButton, Toast } from './ui.jsx';
 import { Chores, Groceries, Meals, Network, Overview } from './views.jsx';
@@ -283,7 +283,7 @@ export function App() {
   const menuPages = pages.filter(({ id, subpage }) => !subpage && (id !== 'network' || data?.monitor_lan !== false));
   function pageLink({ id, title, icon: Icon }) {
     const active = id === page.id || (id === 'groceries' && page.id === 'shopping');
-    return <a href={`#${id}`} key={id} aria-current={active ? 'page' : undefined}>
+    return <a href={`#${id}`} key={id} className={id === 'finance' ? 'private-nav-start' : undefined} aria-current={active ? 'page' : undefined}>
       <Icon size={21} weight={active ? 'duotone' : 'regular'} aria-hidden="true" /><span>{title}</span>
     </a>;
   }
@@ -319,7 +319,10 @@ export function App() {
       <header className="topbar">
         <span className="breadcrumb"><HouseLine size={17} aria-hidden="true" /><span>Home</span><span className="breadcrumb-divider">/</span><strong>{page.title}</strong></span>
         <span className="topbar-date"><CalendarBlank size={18} aria-hidden="true" />
-          <time dateTime={today}>{longDate(fromKey(today))}</time></span>
+          <time dateTime={today}>
+            <span className="topbar-date-full">{longDate(fromKey(today))}</span>
+            <span className="topbar-date-short">{shortDate(today)}</span>
+          </time></span>
         <IconButton label={dark ? 'Use light theme' : 'Use dark theme'} icon={dark ? Sun : Moon}
           className="theme-toggle" onClick={() => setTheme(dark ? 'light' : 'dark')} />
       </header>
@@ -328,7 +331,10 @@ export function App() {
           <span>{data ? 'Connection lost. Showing the last loaded changes.' : 'Couldn’t connect to the home server.'}</span>
           <Button tone="secondary" onClick={sync}>Retry</Button>
         </div>}
-        {data ? <ViewErrorBoundary key={page.id}><Suspense fallback={<p role="status">Loading view…</p>}>
+        {data ? <ViewErrorBoundary key={page.id}><Suspense fallback={<div className="loading-layout" role="status">
+          <span className="visually-hidden">Loading view…</span>
+          <div className="skeleton skeleton-heading" /><div className="skeleton" />
+        </div>}>
           <View key={page.id + (page.private ? String(userId || 'guest') : '')} data={data} today={today} open={open} act={act}
             refreshNetwork={refreshNetwork} checking={checking} serverName={serverName} auth={auth} submit={submit} />
         </Suspense></ViewErrorBoundary> :

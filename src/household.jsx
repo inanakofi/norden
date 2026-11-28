@@ -18,8 +18,9 @@ function EventRow({ event, open, occurrence }) {
   </li>;
 }
 
-export function ChoreActions({ chore, open, act, today }) {
+export function ChoreActions({ chore, open, act, today, children }) {
   return <div className="item-actions">
+    {children}
     <Button tone="secondary" icon={Check} onClick={() => act('chore.complete',
       { id: chore.id, due: chore.due, day: today }, 'Chore completed.')}>Done</Button>
     <IconButton icon={Clock} label={`Snooze ${chore.name}`} onClick={() => open({ kind: 'snooze', item: chore })} />
@@ -160,7 +161,7 @@ export function Calendar({ data, today, open, act }) {
           {effectiveDue(chore) === selected && selected <= today ? <ChoreActions chore={chore} open={open} act={act} today={today} />
             : <small>{effectiveDue(chore) === selected ? 'Scheduled' : 'Recurring'}</small>}
         </li>)}
-      </ul> : <Empty icon={CalendarBlank} title="Nothing scheduled." action="Add event" onAction={() => open({ kind: 'event', day: selected })} />}
+      </ul> : <Empty icon={CalendarBlank} title="Nothing scheduled." />}
     </section>
     <p className="network-footnote">Export sends your household events and chosen reminders to a calendar app.</p>
   </>;
@@ -261,8 +262,9 @@ export function Pantry({ data, today, open }) {
             message: 'Food removed from the list.', label: 'Remove' })}>{item.use_by && item.use_by < today ? 'Remove food' : 'Used up'}</Button>
         </article>;
       })}
-    </div> : <section className="panel"><Empty icon={Archive} title="Nothing to use up." action="Add food"
-      onAction={() => open({ kind: 'pantry' })}>Start with a leftover or an opened ingredient.</Empty></section>}
+    </div> : <section className="panel"><Empty icon={Archive} title="Nothing to use up.">
+      Start with a leftover or an opened ingredient.
+    </Empty></section>}
   </>;
 }
 

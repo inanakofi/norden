@@ -66,8 +66,10 @@ export function OnlineStatus({ status, compact = false }) {
 }
 
 export function FormField({ label, help, children }) {
-  const id = useId();
-  const control = React.cloneElement(children, { id, ...(help && { 'aria-describedby': `${id}-help` }) });
+  const fieldId = useId();
+  const id = children.props.id || fieldId;
+  const description = [children.props['aria-describedby'], help && `${id}-help`].filter(Boolean).join(' ');
+  const control = React.cloneElement(children, { id, 'aria-describedby': description || undefined });
   return <div className="form-field">
     <label htmlFor={id}>{label}{children.props.required && <span aria-hidden="true" className="required-mark"> *</span>}</label>
     {control}
@@ -79,7 +81,7 @@ export function SelectOptions({ values }) {
   return values.map((value) => <option key={value} value={value}>{value}</option>);
 }
 
-export function Dialog({ title, icon: Icon, children, onClose, onSubmit, submitLabel = 'Save', danger = false }) {
+export function Dialog({ title, icon: Icon, children, actions, onClose, onSubmit, submitLabel = 'Save', danger = false }) {
   const ref = useRef(null);
   const errorRef = useRef(null);
   const titleId = useId();
@@ -100,6 +102,7 @@ export function Dialog({ title, icon: Icon, children, onClose, onSubmit, submitL
 
   async function submit(event) {
     event.preventDefault();
+    if (pending) return;
     const fields = new FormData(event.currentTarget);
     setError('');
     setPending(true);
@@ -113,22 +116,27 @@ export function Dialog({ title, icon: Icon, children, onClose, onSubmit, submitL
     }
   }
 
-  return <dialog ref={ref} className="dialog" aria-labelledby={titleId}
+  return <dialog ref={ref} className="dialog" aria-labelledby={titleId} autoFocus={!onSubmit || undefined}
     onCancel={(event) => { event.preventDefault(); if (!pending) onClose(); }}>
     <header className="dialog-header">
       {Icon && <span className="card-icon"><Icon size={21} aria-hidden="true" /></span>}
-      <h1 id={titleId}>{title}</h1>
+      <h2 id={titleId}>{title}</h2>
       <IconButton icon={X} label="Close dialog" onClick={onClose} disabled={pending} />
     </header>
-    {onSubmit ? <form aria-labelledby={titleId} action="/api/actions" method="post" onSubmit={submit}
+    {onSubmit ? <form className="dialog-form" aria-labelledby={titleId} action="/api/actions" method="post" onSubmit={submit}
       onInput={() => { if (error) setError(''); }}>
-      {children}
-      {error && <p className="inline-error" ref={errorRef} role="alert" tabIndex={-1}>{error}</p>}
+      <div className="dialog-body">
+        {children}
+        {error && <p className="inline-error" ref={errorRef} role="alert" tabIndex={-1}>{error}</p>}
+      </div>
       <footer className="dialog-actions">
         <Button tone="secondary" autoFocus={danger} disabled={pending} onClick={onClose}>Cancel</Button>
         <Button type="submit" tone={danger ? 'danger' : 'primary'} disabled={pending}>{pending ? 'Saving…' : submitLabel}</Button>
       </footer>
-    </form> : children}
+    </form> : <>
+      <div className="dialog-body">{children}</div>
+      {actions && <footer className="dialog-actions">{actions}</footer>}
+    </>}
   </dialog>;
 }
 

@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Heartbeat, Plus } from '@phosphor-icons/react';
 import { Button, Dialog, PageHeading } from './ui.jsx';
 import { ConfirmRemove, Field, PrivatePage, PrivateTabs, RecordActions, usePrivateData } from './private-ui.jsx';
@@ -53,7 +53,7 @@ function HealthDetails({ auth, today }) {
     {!data && (loadError ? <Button onClick={load}>Retry</Button> : <p role="status">Loading your health journal…</p>)}
     <PrivateTabs items={sections} current={section} onChange={setSection} label="Health journal views" />
     {section === 'Medications' && <div className="private-toolbar">
-      <Field label="Dose date" name="dose_day" type="date" value={doseDay} max={today}
+      <Field label="Dose date" name="dose_day" type="date" value={doseDay} max={today} required={false}
         onChange={(event) => { if (event.target.value) setDoseDay(event.target.value); }} />
     </div>}
     {data && <>
@@ -102,11 +102,11 @@ function Measurements({ data, today, edit, drop }) {
       <div className="private-toolbar">
         <PrivateTabs label="Measurements to chart" items={metrics} current={metric} onChange={(value) => { setMetric(value); setExpanded(false); }} />
         <div className="private-actions">
-          <Field label="Days shown" name="range" value={range} options={['7', '30', '90']} onChange={(event) => setRange(event.target.value)} />
-          {metric === 'Weight' && <Field label="Unit" name="chart_unit" value={weightUnit} options={units.Weight} onChange={(event) => setWeightUnit(event.target.value)} />}
+          <Field label="Days shown" name="range" value={range} options={['7', '30', '90']} required={false} onChange={(event) => setRange(event.target.value)} />
+          {metric === 'Weight' && <Field label="Unit" name="chart_unit" value={weightUnit} options={units.Weight} required={false} onChange={(event) => setWeightUnit(event.target.value)} />}
           {metric === 'Blood glucose' && <>
-            <Field label="Unit" name="chart_unit" value={glucoseUnit} options={units['Blood glucose']} onChange={(event) => setGlucoseUnit(event.target.value)} />
-            <Field label="Meal timing" name="filter" value={context} options={['All readings', ...contexts]} onChange={(event) => setContext(event.target.value)} />
+            <Field label="Unit" name="chart_unit" value={glucoseUnit} options={units['Blood glucose']} required={false} onChange={(event) => setGlucoseUnit(event.target.value)} />
+            <Field label="Meal timing" name="filter" value={context} options={['All readings', ...contexts]} required={false} onChange={(event) => setContext(event.target.value)} />
           </>}
         </div>
       </div>
@@ -132,6 +132,21 @@ function Measurements({ data, today, edit, drop }) {
 
 function TrendChart({ points, cutoff, today, series, unit }) {
   const titleId = useId();
+  const chart = useRef(null);
+  const [width, setWidth] = useState(650);
+  useLayoutEffect(() => {
+    const figure = chart.current;
+    const measure = () => setWidth(Math.max(180, figure.clientWidth));
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(figure);
+    return () => observer.disconnect();
+  }, []);
+
   const values = points.flatMap((row) => row.values);
   const high = values.reduce((maximum, value) => Math.max(maximum, value), -Infinity);
   const low = values.reduce((minimum, value) => Math.min(minimum, value), Infinity);
@@ -139,20 +154,22 @@ function TrendChart({ points, cutoff, today, series, unit }) {
   const min = Math.max(0, low - spread / 6);
   const max = high + spread / 6;
   const period = daysBetween(cutoff, today) + 1;
+  const left = 58;
+  const right = width - 10;
   const x = (row) => {
     const [hours, minutes] = row.time.split(':').map(Number);
-    return 68 + (daysBetween(cutoff, row.day) + (hours * 60 + minutes) / 1440) / period * 554;
+    return left + (daysBetween(cutoff, row.day) + (hours * 60 + minutes) / 1440) / period * (right - left);
   };
   const y = (value) => 166 - ((value - min) / (max - min)) * 146;
   const ticks = Array.from({ length: 4 }, (_, index) => min + (max - min) * index / 3);
   const start = points[0].values;
   const last = points[points.length - 1].values;
-  return <figure className="health-chart" aria-labelledby={titleId}>
+  return <figure ref={chart} className="health-chart" aria-labelledby={titleId}>
     <figcaption id={titleId}>Trend from {shortDate(cutoff)} to {shortDate(today)} · {unit}</figcaption>
-    <svg role="img" aria-label={series.join(' and ') + ' readings over time'} viewBox="0 0 650 200">
+    <svg role="img" aria-label={series.join(' and ') + ' readings over time'} viewBox={`0 0 ${width} 200`}>
       {ticks.map((tick) => <g key={tick}>
-        <line x1="68" x2="622" y1={y(tick)} y2={y(tick)} className="chart-gridline" />
-        <text x="59" y={y(tick) + 4} textAnchor="end">{valueText(tick)}</text>
+        <line x1={left} x2={right} y1={y(tick)} y2={y(tick)} className="chart-gridline" />
+        <text x={left - 8} y={y(tick) + 4} textAnchor="end">{valueText(tick)}</text>
       </g>)}
       {series.map((name, index) => <g className={'health-series series-' + index} key={name}>
         <polyline fill="none" points={points.map((row) => x(row) + ',' + y(row.values[index])).join(' ')} />
@@ -160,7 +177,7 @@ function TrendChart({ points, cutoff, today, series, unit }) {
           <title>{shortDate(row.day)} {row.time} · {name} {valueText(row.values[index])} {unit}</title>
         </circle>)}
       </g>)}
-      <text x="68" y="191">{shortDate(cutoff)}</text><text x="622" y="191" textAnchor="end">{shortDate(today)}</text>
+      <text x={left} y="191">{shortDate(cutoff)}</text><text x={right} y="191" textAnchor="end">{shortDate(today)}</text>
     </svg>
     <ul className="chart-legend">{series.map((label, index) => <li key={label} className={'legend-' + index}>
       <strong>{label}</strong> {valueText(last[index])} {unit}
@@ -219,7 +236,7 @@ function CycleJournal({ data, today, edit, drop }) {
   return <>
     <section className="panel full-panel">
       <div className="private-row"><div><h2>{monthName.format(fromKey(first))}</h2><small>Your private cycle calendar</small></div>
-        <Field name="cycle_month" label="Month" type="month" value={month} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} /></div>
+        <Field name="cycle_month" label="Month" type="month" value={month} required={false} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} /></div>
       <div className="cycle-grid" role="group" aria-label="Cycle dates">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((name) => <span key={name} className="cycle-weekday">{name}</span>)}
         {keys.map((key) => {

@@ -37,8 +37,8 @@ export function Overview({ data, today, open, act, refreshNetwork, checking, aut
       <section className="hero" aria-labelledby="week-title">
         <img className="hero-photo" src="/norden-kitchen.webp" alt="" width="1280" height="853" fetchPriority="high" />
         <div className="hero-content">
-          <span className="hero-date">{shortDate(dateKey(week[0]))} to {shortDate(dateKey(week[6]))}</span>
           <h2 id="week-title">Your week at home.</h2>
+          <span className="hero-date">{shortDate(dateKey(week[0]))} to {shortDate(dateKey(week[6]))}</span>
           <p>{mealCount} {mealCount === 1 ? 'meal' : 'meals'} planned, {dueToday.length} {dueToday.length === 1 ? 'chore' : 'chores'} due.</p>
           <a className="hero-link" href="#meals">Plan the week <ArrowRight size={17} aria-hidden="true" /></a>
         </div>
@@ -178,7 +178,7 @@ export function Meals({ data, today, open }) {
         {days.map((day) => {
           const key = dateKey(day);
           const entries = data.meals.filter((meal) => meal.day === key);
-          return <section key={key} className={`week-date ${key === today ? 'week-today' : ''}`}>
+          return <section key={key} className={`week-date${key === today ? ' week-today' : ''}${entries.length ? ' week-date-planned' : ''}`}>
             <div className="week-date-heading"><h3>{weekDay(day)}</h3><span>{day.getDate()}</span></div>
             <div className="week-meals">
               {entries.map((meal) => {
@@ -249,7 +249,7 @@ export function Chores({ data, today, open, act }) {
         </label>}
       </div>
       {filter === 'Upcoming' && (chores.length ? <ul className="detail-list">
-        {chores.map((chore) => <li key={chore.id}>
+        {chores.map((chore) => <li className="chore-row" key={chore.id}>
           <span className="card-icon"><Wrench size={19} aria-hidden="true" /></span>
           <div className="detail-primary"><h2>{chore.name}</h2>
             <p>{chore.category}{chore.repeat_days > 0 ? ` · Every ${chore.repeat_days} days` : ''}</p>
@@ -258,8 +258,9 @@ export function Chores({ data, today, open, act }) {
           </div>
           <span className={`due-tag ${effectiveDue(chore) <= today ? 'due-now' : ''}`}><Clock size={15} aria-hidden="true" />
             {dueLabel(effectiveDue(chore), today)}{chore.snoozed_until ? ' · Snoozed' : ''}</span>
-          <IconButton icon={PencilSimple} label={`Edit ${chore.name}`} onClick={() => open({ kind: 'chore', item: chore })} />
-          <ChoreActions chore={chore} today={today} open={open} act={act} />
+          <ChoreActions chore={chore} today={today} open={open} act={act}>
+            <IconButton icon={PencilSimple} label={`Edit ${chore.name}`} onClick={() => open({ kind: 'chore', item: chore })} />
+          </ChoreActions>
         </li>)}
       </ul> : <Empty icon={ListChecks} title="Nothing is due.">New chores and reminders will appear here.</Empty>)}
       {filter === 'History' && (history.length ? <>

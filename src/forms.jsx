@@ -111,7 +111,21 @@ export function HouseholdDialog({ model, data, today, open, close, submit, act }
   if (kind === 'recipe-detail' || kind === 'meal-detail') {
     const isMeal = kind === 'meal-detail';
     const recipe = isMeal ? model.recipe : item;
-    return <Dialog title={recipe.name} icon={CookingPot} onClose={close}>
+    return <Dialog title={recipe.name} icon={CookingPot} onClose={close} actions={<>
+      <IconButton icon={Trash} label={isMeal ? 'Remove planned meal' : 'Delete recipe'} className="recipe-delete"
+        onClick={() => open({
+          kind: 'confirm', title: isMeal ? 'Remove this meal?' : `Delete ${recipe.name}?`,
+          text: isMeal ? 'The recipe stays in your library.' : 'This deletes the recipe and removes it from the meal plan.',
+          action: isMeal ? 'meal.delete' : 'recipe.delete', data: { id: item.id },
+          message: isMeal ? 'Meal removed.' : 'Recipe deleted.',
+        })} />
+      {!isMeal && <Button tone="secondary" icon={CalendarBlank} onClick={() => open({ kind: 'meal', day: today, recipe_id: recipe.id })}>Plan meal</Button>}
+      <Button icon={Basket} onClick={async () => {
+        const saved = await act('recipe.shop', { id: recipe.id }, ({ added }) =>
+          added ? `${added} ${added === 1 ? 'ingredient' : 'ingredients'} added to the grocery list.` : 'These ingredients are already on the list.');
+        if (saved) close();
+      }}>Add ingredients</Button>
+    </>}>
       <div className="recipe-detail-intro">
         <RecipeMark recipe={recipe} size={29} />
         <div><strong>{recipe.minutes} min · Serves {recipe.servings}</strong>
@@ -124,20 +138,6 @@ export function HouseholdDialog({ model, data, today, open, close, submit, act }
         <ul>{recipe.ingredients.map(({ name, quantity }, index) => <li key={index}><span>{name}</span><span>{quantity}</span></li>)}</ul>
       </div>
       {recipe.instructions && <div className="recipe-detail-section"><h2>Method</h2><p>{recipe.instructions}</p></div>}
-      <footer className="dialog-actions recipe-detail-actions">
-        <IconButton icon={Trash} label={isMeal ? 'Remove planned meal' : 'Delete recipe'} onClick={() => open({
-          kind: 'confirm', title: isMeal ? 'Remove this meal?' : `Delete ${recipe.name}?`,
-          text: isMeal ? 'The recipe stays in your library.' : 'This deletes the recipe and removes it from the meal plan.',
-          action: isMeal ? 'meal.delete' : 'recipe.delete', data: { id: item.id },
-          message: isMeal ? 'Meal removed.' : 'Recipe deleted.',
-        })} />
-        {!isMeal && <Button tone="secondary" icon={CalendarBlank} onClick={() => open({ kind: 'meal', day: today, recipe_id: recipe.id })}>Plan meal</Button>}
-        <Button icon={Basket} onClick={async () => {
-          const saved = await act('recipe.shop', { id: recipe.id }, ({ added }) =>
-            added ? `${added} ${added === 1 ? 'ingredient' : 'ingredients'} added to the grocery list.` : 'These ingredients are already on the list.');
-          if (saved) close();
-        }}>Add ingredients</Button>
-      </footer>
     </Dialog>;
   }
 
