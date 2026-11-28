@@ -1,4 +1,5 @@
 import argparse
+import getpass
 import ipaddress
 import json
 import os
@@ -15,7 +16,12 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+import accounts
+import finance
+import health
 from calendar_export import encode_calendar
+from private_input import RequestError
 
 
 AISLES = ("Produce", "Dairy & eggs", "Bakery", "Pantry", "Meat & fish", "Frozen", "Household", "Other")
@@ -83,12 +89,6 @@ MIGRATIONS = {
     "meals": {"prep_day": "TEXT", "prepped": "INTEGER NOT NULL DEFAULT 0"},
     "recipes": {"catalog_key": "TEXT", "prep": "TEXT NOT NULL DEFAULT ''"},
 }
-
-
-class RequestError(Exception):
-    def __init__(self, message, status="400 Bad Request"):
-        super().__init__(message)
-        self.status = status
 
 
 def field(data, key, maximum, required=True):
@@ -205,7 +205,7 @@ def server_display_name():
 
 
 class Norden:
-    def __init__(self, path, lan, router):
+    def __init__(self, path, lan, router, public_hosts=(), require_https=False):
         self.path = Path(path)
         self.lan = ipaddress.IPv4Network(lan)
         if not any(self.lan.subnet_of(private) for private in PRIVATE_NETWORKS):
@@ -213,6 +213,9 @@ class Norden:
         self.router = self.local_address(router)
         self.server_name = server_display_name()
         self.csrf = secrets.token_urlsafe(32)
+        self.accounts = accounts.Accounts()
+        self.public_hosts = {host.strip().lower() for host in public_hosts if host.strip()}
+        self.require_https = require_https
         root = Path(__file__).resolve().parent
         catalog = root / "dist" / "recipe-catalog.json"
         if not catalog.exists():
@@ -223,7 +226,7 @@ class Norden:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self.connect()) as db, db:
             db.execute("PRAGMA journal_mode = WAL")
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + accounts.SCHEMA + finance.SCHEMA + health.SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             for table, columns in MIGRATIONS.items():
                 present = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
@@ -362,7 +365,11 @@ class Norden:
         elif action == "grocery.delete":
             db.execute("DELETE FROM groceries WHERE id = ?", (item_id,))
         elif action == "grocery.clear":
-            db.execute("DELETE FROM groceries WHERE done = 1")
+            trip_day = calendar_date(data, "day").isoformat() if "day" in data else date.today().isoformat()
+            count = db.execute("DELETE FROM groceries WHERE done = 1").rowcount
+            if count:
+                identity = db.execute("INSERT INTO shopping_trips(day,item_count) VALUES (?,?)", (trip_day, count)).lastrowid
+                return {"trip_id": identity}
         elif action == "recipe.save":
             values = recipe_values(data)
             if item_id is None:
@@ -587,7 +594,7 @@ class Norden:
         host = environ.get("HTTP_HOST", "")
         try:
             hostname = urlsplit("//" + host).hostname
-            if hostname != "localhost" and ipaddress.IPv4Address(hostname) != ipaddress.IPv4Address("127.0.0.1"):
+            if hostname not in self.public_hosts and hostname not in {"localhost", "127.0.0.1"}:
                 self.local_address(hostname)
         except (TypeError, ValueError, RequestError):
             raise RequestError("Use the phone's local address to open Norden.", "403 Forbidden") from None
@@ -596,7 +603,7 @@ class Norden:
     def parse_post(self, environ, host):
         origin = environ.get("HTTP_ORIGIN")
         if (
-            (origin and origin not in (f"http://{host}", f"https://{host}"))
+            (origin and origin != f"{environ.get('wsgi.url_scheme', 'http')}://{host}")
             or environ.get("HTTP_SEC_FETCH_SITE") == "cross-site"
             or not secrets.compare_digest(environ.get("HTTP_X_NORDEN_TOKEN", "").encode(), self.csrf.encode())
         ):
@@ -616,11 +623,17 @@ class Norden:
 
     def __call__(self, environ, start_response):
         status = "200 OK"
+        headers = []
         try:
             host = self.check_host(environ)
             path = environ["PATH_INFO"]
             method = environ["REQUEST_METHOD"]
-            if path == "/api/health" and method == "GET":
+            if path.startswith("/api/private/"):
+                payload = self.private_request(environ, host, path.removeprefix("/api/private/"), method, headers)
+                if isinstance(payload, bytes):
+                    start_response("200 OK", headers)
+                    return [payload]
+            elif path == "/api/health" and method == "GET":
                 payload = {"status": "ok"}
             elif path == "/api/calendar.ics" and method == "GET":
                 with closing(self.connect()) as db:
@@ -658,11 +671,60 @@ class Norden:
             traceback.print_exc()
             status, payload = "500 Internal Server Error", {"error": "Norden could not save this change. Try again."}
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
-        start_response(status, [
+        start_response(status, headers + [
             ("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body))),
             ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
         ])
         return [body]
+
+    def private_request(self, environ, host, path, method, headers):
+        secure = environ.get("wsgi.url_scheme") == "https"
+        if self.require_https and not secure:
+            raise RequestError("Open Norden over HTTPS to use private features.", "403 Forbidden")
+        token_hash = accounts.read_session(environ, secure)
+        query = parse_qs(environ.get("QUERY_STRING", ""))
+        with closing(self.connect()) as db:
+            if path == "session" and method == "GET":
+                return {**self.accounts.status(db, token_hash), "csrf": self.csrf, "secure": secure}
+            if path == "account" and method == "POST":
+                action, data = self.parse_post(environ, host)
+                payload, session = self.accounts.mutate(db, action, data, token_hash, environ.get("REMOTE_ADDR", "unknown"))
+                if session is not None:
+                    headers.append(("Set-Cookie", accounts.session_cookie(session, secure)))
+                return payload
+            if path == "members" and method == "GET":
+                accounts.require_user(db, token_hash, owner=True)
+                return {"members": self.accounts.members(db)}
+            if path in {"finance", "health"} and method == "POST":
+                action, data = self.parse_post(environ, host)
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    owner = accounts.require_user(db, token_hash)["id"]
+                    (finance if path == "finance" else health).mutate(db, owner, action, data)
+                return {"saved": True}
+            if method != "GET":
+                raise RequestError("Page not found.", "404 Not Found")
+            with db:
+                db.execute("BEGIN")
+                owner = accounts.require_user(db, token_hash)["id"]
+                if path == "finance":
+                    month = query.get("month", [date.today().strftime("%Y-%m")])[0]
+                    return finance.snapshot(db, owner, finance.month_key({"month": month}))
+                if path in {"health", "reminders"}:
+                    today = query.get("day", [date.today().isoformat()])[0]
+                    today = calendar_date({"day": today}, "day").isoformat()
+                    if path == "health":
+                        dose_day = calendar_date({"day": query.get("dose_day", [today])[0]}, "day").isoformat()
+                        return health.snapshot(db, owner, today, dose_day)
+                    return {"items": finance.reminders(db, owner, today)}
+                if path == "finance.ics":
+                    body = finance.export_calendar(db, owner)
+                    headers.extend([
+                        ("Content-Type", "text/calendar; charset=utf-8"), ("Content-Length", str(len(body))),
+                        ("Content-Disposition", 'attachment; filename="norden-renewals.ics"'), ("Cache-Control", "no-store"),
+                    ])
+                    return body
+            raise RequestError("Page not found.", "404 Not Found")
 
 
 def main():
@@ -673,10 +735,33 @@ def main():
     parser.add_argument("--lan", default="192.168.0.0/24")
     parser.add_argument("--router", default="192.168.0.1")
     parser.add_argument("--port", type=int, default=8091)
+    parser.add_argument("--public-hosts", default=os.environ.get("NORDEN_PUBLIC_HOSTS", ""))
+    parser.add_argument("--require-https", action="store_true", default=os.environ.get("NORDEN_REQUIRE_HTTPS") == "1")
+    parser.add_argument("--setup-code", action="store_true", help="Print a one-time owner setup code from this terminal")
+    parser.add_argument("--reset-password", metavar="USERNAME", help="Reset an account password locally")
     args = parser.parse_args()
-    app = Norden(args.db, args.lan, args.router)
+    app = Norden(args.db, args.lan, args.router, args.public_hosts.split(","), args.require_https)
+    if args.setup_code:
+        try:
+            print(accounts.issue_setup_code(app))
+        except RequestError as error:
+            parser.error(str(error))
+        return
+    if args.reset_password:
+        if not os.isatty(0):
+            parser.error("Run the password reset command from an interactive terminal.")
+        password = getpass.getpass("New password: ")
+        if password != getpass.getpass("Confirm password: "):
+            parser.error("The passwords did not match.")
+        try:
+            accounts.reset_password(app, args.reset_password, password)
+        except RequestError as error:
+            parser.error(str(error))
+        print("Password reset. Existing sessions ended.")
+        return
     threading.Thread(target=app.monitor, daemon=True, name="network-status").start()
-    serve(app, host="127.0.0.1", port=args.port, threads=4, connection_limit=48, max_request_body_size=BODY_LIMIT)
+    serve(app, host="127.0.0.1", port=args.port, threads=4, connection_limit=48, max_request_body_size=BODY_LIMIT,
+          trusted_proxy="127.0.0.1", trusted_proxy_headers={"x-forwarded-proto", "x-forwarded-for"})
 
 
 if __name__ == "__main__":

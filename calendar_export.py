@@ -30,13 +30,13 @@ def fold(line):
     return "\r\n".join(chunks)
 
 
-def encode_calendar(events, calendar_id):
+def encode_calendar(events, calendar_id, name="Norden household"):
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//Norden//Household Calendar//EN",
         "CALSCALE:GREGORIAN",
-        "X-WR-CALNAME:Norden household",
+        f"X-WR-CALNAME:{escape_text(name)}",
     ]
     for event in events:
         day = date.fromisoformat(event["day"])
@@ -56,9 +56,9 @@ def encode_calendar(events, calendar_id):
             lines.append(f"DESCRIPTION:{escape_text(event['notes'])}")
         if event["repeat"] != "none":
             lines.append(f"RRULE:FREQ={event['repeat'].upper()}")
-        if event["reminder"]:
+        if event["reminder"] or (isinstance(event, dict) and event.get("remind_on_day")):
             minutes = event["reminder"]
-            trigger = "-P1D" if minutes == 1440 else f"-PT{minutes}M"
+            trigger = "PT0M" if minutes == 0 else f"-P{minutes // 1440}D" if minutes % 1440 == 0 else f"-PT{minutes}M"
             lines.extend(("BEGIN:VALARM", f"TRIGGER:{trigger}", "ACTION:DISPLAY",
                           f"DESCRIPTION:{escape_text(event['name'])}", "END:VALARM"))
         lines.append("END:VEVENT")

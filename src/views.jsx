@@ -17,7 +17,7 @@ export function RecipeMark({ recipe, size = 25 }) {
   return <span className={`recipe-mark recipe-${recipe.style}`}><Icon size={size} aria-hidden="true" /></span>;
 }
 
-export function Overview({ data, today, open, act, refreshNetwork, checking }) {
+export function Overview({ data, today, open, act, refreshNetwork, checking, auth }) {
   const upcoming = data.chores.filter((chore) => !chore.finished);
   const dueToday = upcoming.filter((chore) => effectiveDue(chore) <= today);
   const todayMeals = data.meals.filter((meal) => meal.day === today);
@@ -31,6 +31,7 @@ export function Overview({ data, today, open, act, refreshNetwork, checking }) {
   return <>
     <PageHeading title="Home overview">
       <Button icon={Plus} onClick={() => open({ kind: 'quick' })}>Quick add</Button>
+      {auth.session?.user && <Button tone="secondary" onClick={() => auth.logExpense()}>Add expense</Button>}
     </PageHeading>
     <div className="overview-hero">
       <section className="hero" aria-labelledby="week-title">
@@ -110,7 +111,7 @@ export function Overview({ data, today, open, act, refreshNetwork, checking }) {
   </>;
 }
 
-export function Groceries({ data, open, act }) {
+export function Groceries({ data, open, act, today }) {
   const [filter, setFilter] = useState('All');
   const items = data.groceries;
   const done = items.filter((item) => item.done).length;
@@ -127,7 +128,7 @@ export function Groceries({ data, open, act }) {
         <Filters values={['All', 'To buy', 'Checked']} value={filter} change={setFilter} label="Filter groceries" />
         {done > 0 && <Button tone="quiet" icon={Trash} onClick={() => open({
           kind: 'confirm', title: 'Clear checked items?', text: 'This removes the items you already checked off.',
-          action: 'grocery.clear', data: {}, message: 'Checked items cleared.',
+          action: 'grocery.clear', data: { day: today }, message: 'Checked items cleared.',
         })}>Clear checked</Button>}
       </div>
       {aisles.length ? <div className="grocery-groups">

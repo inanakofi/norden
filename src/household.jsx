@@ -57,7 +57,7 @@ function MealRow({ meal, recipe, open, act, prep = false }) {
   </li>;
 }
 
-export function Today({ data, today, open, act }) {
+export function Today({ data, today, open, act, auth }) {
   const meals = data.meals.filter((meal) => meal.day === today);
   const prep = data.meals.filter((meal) => (meal.prep_day || meal.day) <= today && meal.day >= today &&
     (!meal.prepped || meal.day === today || meal.prep_day === today));
@@ -70,6 +70,7 @@ export function Today({ data, today, open, act }) {
   return <>
     <PageHeading title="Today" description={longDate(fromKey(today))}>
       <Button icon={Plus} onClick={() => open({ kind: 'quick' })}>Quick add</Button>
+      {auth.session?.user && <Button tone="secondary" onClick={() => auth.logExpense()}>Add expense</Button>}
     </PageHeading>
     <div className="today-overview">
       <article className="panel today-lead">
@@ -98,6 +99,12 @@ export function Today({ data, today, open, act }) {
         <p className="calendar-note">{eventsOn(data.events, nextDate).length ? `${eventsOn(data.events, nextDate).length} on tomorrow’s calendar.` : ''}</p>
       </article>
     </div>
+    {auth.reminders.length > 0 && <article className="panel full-panel">
+      <CardHeader icon={CalendarBlank} title="Your finance reminders" route="finance" />
+      <ul className="private-list">{auth.reminders.map((item, index) => <li className="private-row" key={index}>
+        <div><strong>{item.name}</strong><small>{item.detail}</small></div><span>{shortDate(item.day)}</span>
+      </li>)}</ul>
+    </article>}
   </>;
 }
 
@@ -159,9 +166,11 @@ export function Calendar({ data, today, open, act }) {
   </>;
 }
 
-export function Shopping({ data, act, open }) {
+export function Shopping({ data, act, open, submit, today, auth }) {
   const [last, setLast] = useState(null);
   const [working, setWorking] = useState(false);
+  const [tripId, setTripId] = useState(null);
+  const [error, setError] = useState('');
   const items = data.groceries.filter((item) => !item.done);
   const aisles = AISLES.filter((aisle) => items.some((item) => item.aisle === aisle));
   const undoItem = last && data.groceries.some((item) => item.id === last.id && item.done) ? last : null;
@@ -171,6 +180,19 @@ export function Shopping({ data, act, open }) {
     setWorking(true);
     try {
       if (await act('grocery.toggle', { id: item.id, done })) setLast(done ? item : null);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function finishTrip() {
+    setWorking(true);
+    setError('');
+    try {
+      const result = await submit('grocery.clear', { day: today }, 'Shopping trip saved.');
+      setTripId(result?.trip_id || null);
+    } catch (failure) {
+      setError(failure.message);
     } finally {
       setWorking(false);
     }
@@ -192,10 +214,11 @@ export function Shopping({ data, act, open }) {
             disabled={working} onChange={(done) => check(item, done)} />)}
         </section>)}
       </div> : <Empty icon={Check} title="All items checked off." />}
-      {checked && <div className="shopping-finish"><Button tone="quiet" disabled={working} onClick={() => open({
-        kind: 'confirm', title: 'Finish this trip?', text: 'Checked items go into shopping history. Unchecked items stay on the list.',
-        action: 'grocery.clear', data: {}, message: 'Shopping trip saved.', label: 'Finish trip',
-      })}>Finish trip</Button></div>}
+      {checked && <div className="shopping-finish"><Button tone="quiet" disabled={working} onClick={finishTrip}>Finish trip</Button></div>}
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      {tripId && <div className="private-row pantry-match"><p>Trip saved to shopping history.</p>
+        {auth.session?.user ? <Button tone="secondary" onClick={() => auth.logExpense(tripId)}>Log receipt total</Button>
+          : <a className="text-link" href="#finance" onClick={() => auth.logExpense(tripId)}>Sign in to log receipt</a>}</div>}
     </section>
     {data.suggestions.length > 0 && <section aria-labelledby="suggestions-heading">
       <div className="section-heading"><h2 id="suggestions-heading">Frequently bought</h2></div>

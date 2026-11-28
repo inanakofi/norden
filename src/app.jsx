@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Archive, Basket, BookOpen, CalendarBlank, CalendarDots, CookingPot, DotsThree, HouseLine, ListChecks, Moon, Notebook, Sun, WifiHigh,
+  Archive, Basket, BookOpen, CalendarBlank, CalendarDots, CookingPot, DotsThree, Heartbeat, HouseLine, ListChecks, Moon, Notebook,
+  Sun, UserCircle, Wallet, WifiHigh,
 } from '@phosphor-icons/react';
 import { dateKey, fromKey, longDate } from './dates.js';
 import { HouseholdDialog } from './forms.jsx';
@@ -8,6 +9,11 @@ import { Button, IconButton, Toast } from './ui.jsx';
 import { Chores, Groceries, Meals, Network, Overview } from './views.jsx';
 import { Calendar, Pantry, Reference, Shopping, Today } from './household.jsx';
 import { RecipeLibrary } from './library.jsx';
+import { privateRequest } from './private-api.js';
+
+const Finance = lazy(() => import('./finance.jsx').then(({ Finance }) => ({ default: Finance })));
+const Health = lazy(() => import('./health.jsx').then(({ Health }) => ({ default: Health })));
+const Accounts = lazy(() => import('./accounts.jsx').then(({ AccountsPage }) => ({ default: AccountsPage })));
 
 const pages = [
   { id: 'overview', title: 'Overview', icon: HouseLine, view: Overview },
@@ -20,6 +26,9 @@ const pages = [
   { id: 'calendar', title: 'Calendar', icon: CalendarDots, view: Calendar },
   { id: 'reference', title: 'Reference', icon: Notebook, view: Reference },
   { id: 'network', title: 'Network', icon: WifiHigh, view: Network },
+  { id: 'finance', title: 'Finance', icon: Wallet, view: Finance, private: true },
+  { id: 'health', title: 'Health', icon: Heartbeat, view: Health, private: true },
+  { id: 'account', title: 'Account', icon: UserCircle, view: Accounts, private: true },
   { id: 'shopping', title: 'Shopping mode', icon: Basket, view: Shopping, subpage: true },
 ];
 const mobileLimit = 4;
@@ -56,6 +65,10 @@ export function App() {
   const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const [narrowNavigation, setNarrowNavigation] = useState(() => matchMedia('(max-width: 767px)').matches);
   const [fallbackMenu, setFallbackMenu] = useState(false);
+  const [session, setSession] = useState(null);
+  const [sessionError, setSessionError] = useState('');
+  const [reminders, setReminders] = useState([]);
+  const [financeShortcut, setFinanceShortcut] = useState(null);
   const main = useRef(null);
   const extraNav = useRef(null);
   const moreButton = useRef(null);
@@ -64,6 +77,7 @@ export function App() {
   const sequence = useRef(0);
   const dialogSequence = useRef(0);
   const toastTimer = useRef(null);
+  const sessionCheck = useRef(0);
   const dark = theme === 'dark' || (theme === 'system' && systemDark);
   const serverName = data?.server_name || 'Norden server';
   const supportsPopover = 'showPopover' in HTMLElement.prototype;
@@ -100,6 +114,54 @@ export function App() {
       if (operation === sequence.current) setConnection('offline');
     }
   }, [publish]);
+
+  const refresh = useCallback(async () => {
+    const check = ++sessionCheck.current;
+    try {
+      const next = await privateRequest('session');
+      if (check === sessionCheck.current) {
+        setSessionError('');
+        setSession(next);
+      }
+    } catch (failure) {
+      if (check !== sessionCheck.current) return;
+      setSession(null);
+      setSessionError(failure.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const check = () => { if (!document.hidden) refresh(); };
+    const timer = window.setInterval(check, 15000);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [refresh]);
+
+  const userId = session?.user?.id;
+  const reminderCheck = useRef(0);
+  const updateReminders = useCallback(async () => {
+    const check = ++reminderCheck.current;
+    if (!userId) return;
+    try {
+      const { items } = await privateRequest('reminders?day=' + today);
+      if (check === reminderCheck.current) setReminders({ userId, items });
+    } catch {
+      if (check === reminderCheck.current) setReminders([]);
+    }
+  }, [userId, today]);
+
+  useEffect(() => { updateReminders(); }, [updateReminders]);
+
+  function logExpense(tripId) {
+    setFinanceShortcut({ tripId, key: ++dialogSequence.current });
+    location.hash = 'finance';
+  }
 
   useEffect(() => {
     const onNavigation = () => {
@@ -195,6 +257,12 @@ export function App() {
   }
 
   const View = page.view;
+  const auth = {
+    session, error: sessionError, refresh, updateReminders, financeShortcut,
+    consumeShortcut: () => setFinanceShortcut(null),
+    reminders: userId && reminders.userId === userId ? reminders.items : [],
+    logExpense,
+  };
   const menuPages = pages.filter(({ subpage }) => !subpage);
   function pageLink({ id, title, icon: Icon }) {
     const active = id === page.id || (id === 'groceries' && page.id === 'shopping');
@@ -243,7 +311,10 @@ export function App() {
           <span>{data ? 'Connection lost. Showing the last loaded changes.' : 'Couldn’t connect to the home server.'}</span>
           <Button tone="secondary" onClick={sync}>Retry</Button>
         </div>}
-        {data ? <View key={page.id} data={data} today={today} open={open} act={act} refreshNetwork={refreshNetwork} checking={checking} serverName={serverName} /> :
+        {data ? <Suspense fallback={<p role="status">Loading view…</p>}>
+          <View key={page.id + (page.private ? String(userId || 'guest') : '')} data={data} today={today} open={open} act={act}
+            refreshNetwork={refreshNetwork} checking={checking} serverName={serverName} auth={auth} submit={submit} />
+        </Suspense> :
           connection === 'loading' && <div className="loading-layout" role="status">
             <span className="visually-hidden">Loading Norden</span>
             <div className="skeleton skeleton-heading" /><div className="skeleton skeleton-hero" />

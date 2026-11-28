@@ -105,7 +105,7 @@ export function Dialog({ title, icon: Icon, children, onClose, onSubmit, submitL
     setPending(true);
     try {
       await onSubmit(fields);
-      ref.current?.close();
+      onClose();
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -113,19 +113,19 @@ export function Dialog({ title, icon: Icon, children, onClose, onSubmit, submitL
     }
   }
 
-  return <dialog ref={ref} className="dialog" aria-labelledby={titleId} onClose={onClose}
-    onCancel={(event) => { if (pending) event.preventDefault(); }}>
+  return <dialog ref={ref} className="dialog" aria-labelledby={titleId}
+    onCancel={(event) => { event.preventDefault(); if (!pending) onClose(); }}>
     <header className="dialog-header">
       {Icon && <span className="card-icon"><Icon size={21} aria-hidden="true" /></span>}
       <h1 id={titleId}>{title}</h1>
-      <IconButton icon={X} label="Close dialog" onClick={() => ref.current.close()} disabled={pending} />
+      <IconButton icon={X} label="Close dialog" onClick={onClose} disabled={pending} />
     </header>
     {onSubmit ? <form aria-labelledby={titleId} action="/api/actions" method="post" onSubmit={submit}
       onInput={() => { if (error) setError(''); }}>
       {children}
       {error && <p className="inline-error" ref={errorRef} role="alert" tabIndex={-1}>{error}</p>}
       <footer className="dialog-actions">
-        <Button tone="secondary" autoFocus={danger} disabled={pending} onClick={() => ref.current.close()}>Cancel</Button>
+        <Button tone="secondary" autoFocus={danger} disabled={pending} onClick={onClose}>Cancel</Button>
         <Button type="submit" tone={danger ? 'danger' : 'primary'} disabled={pending}>{pending ? 'Saving…' : submitLabel}</Button>
       </footer>
     </form> : children}

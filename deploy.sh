@@ -19,6 +19,7 @@ test -r "$release/dist/index.html"
 test -r "$release/dist/recipe-catalog.json"
 test -r "$release/server.py"
 test -r "$release/calendar_export.py"
+for module in accounts finance health private_input; do test -r "$release/$module.py"; done
 [[ "$lan" =~ ^[0-9.]+/[0-9]{1,2}$ && "$router" =~ ^[0-9.]+$ ]]
 wheel="$release/waitress-3.0.2-py3-none-any.whl"
 printf '%s  %s\n' 'c56d67fd6e87c2ee598b76abdd4e96cfad1f24cacdea5078d382b1f9d7b5ed2e' "$wheel" | sha256sum -c -
@@ -26,7 +27,7 @@ python -m pip install --no-index --no-deps --target "$release/vendor" "$wheel"
 
 txn=$(mktemp -d "$run/deploy.XXXXXX")
 previous=$(readlink -f "$base/current" 2>/dev/null || true)
-cp -p "$nginx_config" "$txn/nginx-before"
+if [[ -f "$nginx_config" ]]; then cp -p "$nginx_config" "$txn/nginx-before"; fi
 if [[ -f "$boot" ]]; then cp -p "$boot" "$txn/boot-before"; fi
 changed=0
 
@@ -61,7 +62,7 @@ cleanup() {
     if (( code != 0 && changed )); then
         set +e
         stop_api
-        cp -p "$txn/nginx-before" "$nginx_config"
+        if [[ -f "$txn/nginx-before" ]]; then cp -p "$txn/nginx-before" "$nginx_config"; else rm -f "$nginx_config"; fi
         if [[ -d "$previous" ]]; then point_to "$previous"; else rm -f "$base/current"; fi
         if [[ -f "$txn/boot-before" ]]; then
             cp -p "$txn/boot-before" "$boot"
@@ -69,13 +70,31 @@ cleanup() {
         else
             rm -f "$boot"
         fi
-        nginx -s reload -c "$nginx_config"
+        if [[ -f "$nginx_config" ]]; then nginx -s reload -c "$nginx_config"; fi
     fi
-    rm -f "$txn/nginx-before" "$txn/boot-before" "$txn/nginx-candidate" "$txn/boot-candidate" "$txn/next" "$txn/db-backup"
+    rm -f "$txn/nginx-before" "$txn/nginx-before-install" "$txn/boot-before" "$txn/nginx-candidate" "$txn/boot-candidate" "$txn/next" "$txn/db-backup"
     rmdir "$txn"
     return "$code"
 }
 trap cleanup EXIT
+
+nginx_source="$nginx_config"
+if [[ ! -f "$nginx_source" ]]; then
+    nginx_source="$txn/nginx-before-install"
+    cat > "$nginx_source" <<NGINX
+worker_processes 1;
+pid $prefix/tmp/norden-nginx.pid;
+events { worker_connections 128; }
+http {
+    include $prefix/etc/nginx/mime.types;
+    server {
+        listen 8080;
+        root $HOME/www;
+        location / { try_files \$uri \$uri/ /index.html; }
+    }
+}
+NGINX
+fi
 
 awk -v from="$HOME/www;" -v to="$base/current/dist;" '
     $1 == "root" && $2 == from {
@@ -88,14 +107,26 @@ awk -v from="$HOME/www;" -v to="$base/current/dist;" '
         print "        location ^~ /api/ {"
         print "            client_max_body_size 64k;"
         print "            proxy_set_header Host $http_host;"
+        print "            proxy_set_header X-Forwarded-Proto $scheme;"
+        print "            proxy_set_header X-Forwarded-For $remote_addr;"
         print "            proxy_pass http://127.0.0.1:8091;"
         print "        }"
         next
     }
+    $1 == "location" && $2 == "^~" && $3 == "/api/" { norden_api = 1 }
+    norden_api && $1 == "}" { norden_api = 0 }
+    norden_api && $1 == "proxy_set_header" && ($2 == "X-Forwarded-Proto" || $2 == "X-Forwarded-For") { next }
+    norden_api && $1 == "proxy_set_header" && $2 == "Host" && $3 == "$http_host;" {
+        print
+        print "            proxy_set_header X-Forwarded-Proto $scheme;"
+        print "            proxy_set_header X-Forwarded-For $remote_addr;"
+        next
+    }
     { print }
-' "$nginx_config" > "$txn/nginx-candidate"
+' "$nginx_source" > "$txn/nginx-candidate"
 grep -Fq "root $base/current/dist;" "$txn/nginx-candidate"
 grep -Fq 'proxy_pass http://127.0.0.1:8091;' "$txn/nginx-candidate"
+grep -Fq 'proxy_set_header X-Forwarded-Proto $scheme;' "$txn/nginx-candidate"
 nginx -t -c "$txn/nginx-candidate"
 
 cat > "$txn/boot-candidate" <<BOOT
@@ -108,6 +139,16 @@ exec >> "\$base/run/api.log" 2>&1
 export PYTHONPATH="\$release/vendor"
 if [[ -r "\$base/server-name" ]]; then
     export NORDEN_SERVER_NAME="\$(<"\$base/server-name")"
+fi
+if [[ -r "\$base/server.env" ]]; then
+    set -a
+    source "\$base/server.env"
+    set +a
+fi
+if [[ -f "$prefix/etc/nginx/alcatel-web.conf" ]] && [[ ! -s "$prefix/tmp/norden-nginx.pid" ]]; then
+    if grep -Fxq "pid $prefix/tmp/norden-nginx.pid;" "$prefix/etc/nginx/alcatel-web.conf"; then
+        nginx -c "$prefix/etc/nginx/alcatel-web.conf" || true
+    fi
 fi
 exec "$prefix/bin/python" "\$release/server.py" --db "\$base/data/norden.sqlite3" --lan "$lan" --router "$router"
 BOOT
@@ -135,7 +176,11 @@ for _ in {1..20}; do
 done
 curl -fsS --max-time 2 http://127.0.0.1:8091/api/health >/dev/null
 cp -p "$txn/nginx-candidate" "$nginx_config"
-nginx -s reload -c "$nginx_config"
+if [[ -f "$txn/nginx-before" ]]; then
+    nginx -s reload -c "$nginx_config" || nginx -c "$nginx_config"
+else
+    nginx -c "$nginx_config"
+fi
 for _ in {1..12}; do
     if curl -fsS --max-time 2 http://127.0.0.1:8080/api/health >/dev/null; then break; fi
     sleep .5
