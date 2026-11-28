@@ -4,6 +4,10 @@ export function plusDays(key, count) {
   return PlainDate.from(key).add({ days: count }).toString();
 }
 
+export function daysBetween(start, end) {
+  return PlainDate.from(end).since(PlainDate.from(start)).days;
+}
+
 export function weekKeys(key) {
   const day = PlainDate.from(key);
   const first = day.subtract({ days: day.dayOfWeek - 1 });

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS bills (
     id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES accounts(id), name TEXT NOT NULL,
     category TEXT NOT NULL, day TEXT NOT NULL, expected_cents INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS bills_by_owner_day ON bills(owner_id,day);
 CREATE TABLE IF NOT EXISTS expenses (
     id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES accounts(id), name TEXT NOT NULL,
     category TEXT NOT NULL, day TEXT NOT NULL, cents INTEGER NOT NULL, notes TEXT NOT NULL DEFAULT '',
@@ -38,11 +39,13 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     cents INTEGER NOT NULL, months INTEGER NOT NULL, day TEXT NOT NULL, reminder_days INTEGER NOT NULL,
     active INTEGER NOT NULL, notes TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS subscriptions_by_owner_day ON subscriptions(owner_id,active,day);
 CREATE TABLE IF NOT EXISTS subscription_prices (
     id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES accounts(id),
     subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
     day TEXT NOT NULL, cents INTEGER NOT NULL, months INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS subscription_prices_by_owner ON subscription_prices(owner_id,day);
 """
 
 
@@ -62,12 +65,16 @@ def snapshot(db, owner, month):
         return [dict(row) for row in db.execute(sql, (owner, *params))]
 
     currency = db.execute("SELECT currency FROM finance_settings WHERE owner_id=?", (owner,)).fetchone()
+    year, month_number = map(int, month.split("-"))
+    first = date(year, month_number, 1)
+    last = first.replace(day=monthrange(year, month_number)[1])
     return {
         "currency": currency["currency"] if currency else None,
         "month": month,
         "categories": CATEGORIES,
         "budgets": rows("SELECT category,cents FROM budgets WHERE owner_id=? AND month=? ORDER BY category", month),
-        "expenses": rows("SELECT * FROM expenses WHERE owner_id=? AND substr(day,1,7)=? ORDER BY day DESC,id DESC", month),
+        "expenses": rows("SELECT * FROM expenses WHERE owner_id=? AND day BETWEEN ? AND ? ORDER BY day DESC,id DESC",
+                         first.isoformat(), last.isoformat()),
         "bills": rows(
             "SELECT b.*,e.cents AS paid_cents,e.day AS paid_day FROM bills b LEFT JOIN expenses e "
             "ON e.owner_id=b.owner_id AND e.bill_id=b.id WHERE b.owner_id=? ORDER BY e.id IS NOT NULL,b.day,b.id",
@@ -176,9 +183,11 @@ def subscription(db, owner, action, data):
         year, month = divmod(current.year * 12 + current.month - 1 + row["months"], 12)
         month += 1
         last_day = monthrange(year, month)[1]
-        target_day = last_day if current.day == monthrange(current.year, current.month)[1] else min(current.day, last_day)
+        anchor = row["anchor_day"] if row["anchor_day"] is not None else billing_anchor(current)
+        target_day = min(anchor or last_day, last_day)
         following = date(year, month, target_day).isoformat()
-        db.execute("UPDATE subscriptions SET day=? WHERE owner_id=? AND id=?", (following, owner, identity))
+        month_key({"month": following[:7]})
+        db.execute("UPDATE subscriptions SET day=?,anchor_day=? WHERE owner_id=? AND id=?", (following, anchor, owner, identity))
         return
     if action != "subscription.save":
         raise RequestError("Unknown subscription action.", "404 Not Found")
@@ -188,14 +197,21 @@ def subscription(db, owner, action, data):
     option({"months": months}, "months", INTERVALS)
     if type(data.get("active")) is not bool:
         raise RequestError("Choose the subscription status.")
+    next_day = day(data)
+    anchor = previous["anchor_day"] if previous and previous["day"] == next_day else billing_anchor(date.fromisoformat(next_day))
     identity = save(db, "subscriptions", owner, identity, {
-        "name": text(data, "name"), "cents": cents, "months": months, "day": day(data),
+        "name": text(data, "name"), "cents": cents, "months": months, "day": next_day, "anchor_day": anchor,
         "reminder_days": int(number(data, "reminder_days", 0, 30, 0)),
         "active": int(data["active"]), "notes": text(data, "notes", 1000, True),
     })
     if not previous or (previous["cents"], previous["months"]) != (cents, months):
         db.execute("INSERT INTO subscription_prices(owner_id,subscription_id,day,cents,months) VALUES (?,?,?,?,?)",
                    (owner, identity, day(data, "price_day"), cents, months))
+
+
+def billing_anchor(day):
+    # Zero represents an end-of-month schedule. Keep the original day when a short month clamps it.
+    return 0 if day.day == monthrange(day.year, day.month)[1] else day.day
 
 
 def reminders(db, owner, today):

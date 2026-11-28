@@ -24,12 +24,14 @@ CREATE TABLE IF NOT EXISTS medications (
     name TEXT NOT NULL, dose TEXT NOT NULL, times TEXT NOT NULL, refill_day TEXT NOT NULL,
     active INTEGER NOT NULL, notes TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS medications_by_owner ON medications(owner_id,active,name);
 CREATE TABLE IF NOT EXISTS medication_doses (
     owner_id INTEGER NOT NULL REFERENCES accounts(id),
     medication_id INTEGER NOT NULL REFERENCES medications(id),
     day TEXT NOT NULL, time TEXT NOT NULL, status TEXT NOT NULL,
     PRIMARY KEY(owner_id,medication_id,day,time)
 );
+CREATE INDEX IF NOT EXISTS doses_by_owner_day ON medication_doses(owner_id,day,time);
 CREATE TABLE IF NOT EXISTS cycles (
     id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES accounts(id),
     day TEXT NOT NULL, end_day TEXT NOT NULL, symptoms TEXT NOT NULL, UNIQUE(owner_id,day)
@@ -38,6 +40,7 @@ CREATE TABLE IF NOT EXISTS ovulation_observations (
     id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES accounts(id),
     day TEXT NOT NULL, kind TEXT NOT NULL, notes TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ovulation_by_owner_day ON ovulation_observations(owner_id,day);
 """
 
 

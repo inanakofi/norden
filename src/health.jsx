@@ -4,7 +4,7 @@ import { Button, Dialog, PageHeading } from './ui.jsx';
 import { ConfirmRemove, Field, PrivatePage, PrivateTabs, RecordActions, usePrivateData } from './private-ui.jsx';
 import { privateRequest } from './private-api.js';
 import { fromKey, shortDate } from './dates.js';
-import { plusDays, weekKeys } from './calendar.js';
+import { daysBetween, plusDays, weekKeys } from './calendar.js';
 
 const sections = ['Measurements', 'Medications', 'Cycle', 'Health guides'];
 const metrics = ['Weight', 'Blood pressure', 'Blood glucose', 'BMI'];
@@ -138,11 +138,10 @@ function TrendChart({ points, cutoff, today, series, unit }) {
   const spread = (high - low) || Math.max(high * 0.2, 1);
   const min = Math.max(0, low - spread / 6);
   const max = high + spread / 6;
-  const dayValue = (key) => Date.parse(key + 'T00:00:00Z');
-  const period = Math.max(dayValue(today) - dayValue(cutoff), 86400000);
+  const period = daysBetween(cutoff, today) + 1;
   const x = (row) => {
     const [hours, minutes] = row.time.split(':').map(Number);
-    return 68 + ((dayValue(row.day) - dayValue(cutoff) + 60000 * (hours * 60 + minutes)) / (period + 86400000)) * 554;
+    return 68 + (daysBetween(cutoff, row.day) + (hours * 60 + minutes) / 1440) / period * 554;
   };
   const y = (value) => 166 - ((value - min) / (max - min)) * 146;
   const ticks = Array.from({ length: 4 }, (_, index) => min + (max - min) * index / 3);

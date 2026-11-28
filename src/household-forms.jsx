@@ -24,7 +24,10 @@ function CatalogDetail({ item, sources, data, today, open, close, submit }) {
   const active = useRef(true);
   const saved = data.recipes.find((recipe) => recipe.catalog_key === item.key);
 
-  useEffect(() => () => { active.current = false; }, []);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
   async function apply(action) {
     setError('');

@@ -30,7 +30,7 @@ export function useCatalog() {
 
 export function normalizeSearch(value) {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('ɛ', 'e').replaceAll('ɔ', 'o')
-    .replace(/[^a-z0-9]+/g, ' ').trim();
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
 export function searchMatches(value, query) {
@@ -42,7 +42,7 @@ function ingredientKey(value) {
   const full = normalizeSearch(value);
   if (/\b(stock|sauce|powder|oil|paste|flour)\b/.test(full)) return full;
   const equivalents = [
-    [/\b(eggs?)\b/, 'egg'], [/\b(tomatoes?|tomatoe)\b/, 'tomato'], [/\b(chicken|hen)\b/, 'chicken'],
+    [/\beggs?\b/, 'egg'], [/\btomato(?:es?)?\b/, 'tomato'], [/\b(chicken|hen)\b/, 'chicken'],
     [/\b(beef|steak)\b/, 'beef'], [/\b(kontomire|nkontomire|cocoyam leaves)\b/, 'kontomire'],
     [/\b(okra|okro)\b/, 'okra'], [/\b(prawn|prawns|shrimp)\b/, 'prawn'],
     [/\b(spinach)\b/, 'spinach'], [/\b(plantain|plantains)\b/, 'plantain'],

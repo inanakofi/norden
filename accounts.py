@@ -45,7 +45,10 @@ def password_hash(data, key="password"):
     if not isinstance(password, str) or not 15 <= len(password) <= 128:
         raise RequestError("Use a password with 15 to 128 characters.")
     salt = secrets.token_hex(16)
-    return f"{salt}:{derivation(password, salt)}"
+    try:
+        return f"{salt}:{derivation(password, salt)}"
+    except UnicodeError:
+        raise RequestError("The password contains an unsupported character.") from None
 
 
 def matches_password(candidate, stored):

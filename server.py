@@ -21,7 +21,7 @@ import accounts
 import finance
 import health
 from calendar_export import encode_calendar
-from private_input import RequestError
+from private_input import RequestError, day as private_day
 
 
 AISLES = ("Produce", "Dairy & eggs", "Bakery", "Pantry", "Meat & fish", "Frozen", "Household", "Other")
@@ -88,6 +88,7 @@ MIGRATIONS = {
     "completions": {"outcome": "TEXT NOT NULL DEFAULT 'completed'", "assignee": "TEXT NOT NULL DEFAULT ''"},
     "meals": {"prep_day": "TEXT", "prepped": "INTEGER NOT NULL DEFAULT 0"},
     "recipes": {"catalog_key": "TEXT", "prep": "TEXT NOT NULL DEFAULT ''"},
+    "subscriptions": {"anchor_day": "INTEGER"},
 }
 
 
@@ -166,6 +167,11 @@ def find_row(db, statement, args):
     return row
 
 
+def update_existing(db, statement, args):
+    if db.execute(statement, args).rowcount != 1:
+        raise RequestError("This entry is no longer available. Refresh and try again.", "404 Not Found")
+
+
 def usable_host_name(value):
     name = " ".join(value.split())
     return name if name and name.isprintable() and name.casefold().rstrip(".") not in GENERIC_HOST_NAMES else ""
@@ -205,7 +211,7 @@ def server_display_name():
 
 
 class Norden:
-    def __init__(self, path, lan, router, public_hosts=(), require_https=False):
+    def __init__(self, path, lan, router, public_hosts=(), require_https=False, monitor_lan=True):
         self.path = Path(path)
         self.lan = ipaddress.IPv4Network(lan)
         if not any(self.lan.subnet_of(private) for private in PRIVATE_NETWORKS):
@@ -216,6 +222,7 @@ class Norden:
         self.accounts = accounts.Accounts()
         self.public_hosts = {host.strip().lower() for host in public_hosts if host.strip()}
         self.require_https = require_https
+        self.monitor_lan = monitor_lan
         root = Path(__file__).resolve().parent
         catalog = root / "dist" / "recipe-catalog.json"
         if not catalog.exists():
@@ -307,6 +314,7 @@ class Norden:
         return {
             "csrf": self.csrf,
             "lan": str(self.lan),
+            "monitor_lan": self.monitor_lan,
             "server_name": self.server_name,
             "groceries": rows("SELECT * FROM groceries ORDER BY done, id DESC"),
             "recipes": recipes,
@@ -350,7 +358,8 @@ class Norden:
             if item_id is None:
                 db.execute("INSERT INTO groceries(name, quantity, aisle) VALUES (?, ?, ?)", values)
             else:
-                db.execute("UPDATE groceries SET name = ?, quantity = ?, aisle = ? WHERE id = ?", (*values, item_id))
+                update_existing(db, "UPDATE groceries SET name = ?, quantity = ?, aisle = ? WHERE id = ?", (*values, item_id))
+                db.execute("UPDATE grocery_purchases SET name=?,quantity=?,aisle=? WHERE grocery_id=?", (*values, item_id))
         elif action == "grocery.toggle":
             done = data.get("done")
             if type(done) is not bool:
@@ -363,6 +372,7 @@ class Norden:
             elif not done:
                 db.execute("DELETE FROM grocery_purchases WHERE grocery_id = ?", (item_id,))
         elif action == "grocery.delete":
+            db.execute("DELETE FROM grocery_purchases WHERE grocery_id = ?", (item_id,))
             db.execute("DELETE FROM groceries WHERE id = ?", (item_id,))
         elif action == "grocery.clear":
             trip_day = calendar_date(data, "day").isoformat() if "day" in data else date.today().isoformat()
@@ -375,7 +385,7 @@ class Norden:
             if item_id is None:
                 db.execute("INSERT INTO recipes(name, minutes, servings, ingredients, instructions, style, prep) VALUES (?, ?, ?, ?, ?, ?, ?)", values)
             else:
-                db.execute("UPDATE recipes SET name = ?, minutes = ?, servings = ?, ingredients = ?, instructions = ?, style = ?, prep = ? WHERE id = ?", (*values, item_id))
+                update_existing(db, "UPDATE recipes SET name=?, minutes=?, servings=?, ingredients=?, instructions=?, style=?, prep=? WHERE id=?", (*values, item_id))
         elif action == "recipe.delete":
             db.execute("DELETE FROM recipes WHERE id = ?", (item_id,))
         elif action == "recipe.shop":
@@ -403,13 +413,12 @@ class Norden:
             recipe_id = integer(data, "recipe_id", 1, 2**53 - 1)
             find_row(db, "SELECT id FROM recipes WHERE id = ?", (recipe_id,))
             if item_id is None:
-                db.execute(
-                    "INSERT INTO meals(day, slot, recipe_id, prep_day) VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT(day, slot) DO UPDATE SET prep_day = excluded.prep_day, "
-                    "prepped = CASE WHEN meals.recipe_id = excluded.recipe_id THEN meals.prepped ELSE 0 END, "
-                    "recipe_id = excluded.recipe_id",
+                created = db.execute(
+                    "INSERT INTO meals(day, slot, recipe_id, prep_day) VALUES (?, ?, ?, ?) ON CONFLICT(day, slot) DO NOTHING",
                     (day, slot, recipe_id, prep_day),
                 )
+                if not created.rowcount:
+                    raise RequestError("That meal slot is already planned. Edit the existing meal or choose another slot.", "409 Conflict")
             else:
                 find_row(db, "SELECT id FROM meals WHERE id = ?", (item_id,))
                 if db.execute("SELECT 1 FROM meals WHERE day = ? AND slot = ? AND id <> ?", (day, slot, item_id)).fetchone():
@@ -432,9 +441,10 @@ class Norden:
             if item_id is None:
                 db.execute("INSERT INTO chores(name, category, due, repeat_days, notes, assignee) VALUES (?, ?, ?, ?, ?, ?)", values)
             else:
-                db.execute("UPDATE chores SET name = ?, category = ?, snoozed_until = CASE WHEN due = ? THEN snoozed_until END, "
-                           "due = ?, repeat_days = ?, notes = ?, assignee = ?, finished = 0 WHERE id = ? AND archived = 0",
-                           (*values[:3], *values[2:], item_id))
+                update_existing(db,
+                                "UPDATE chores SET name=?, category=?, snoozed_until=CASE WHEN due=? THEN snoozed_until END, "
+                                "due=?, repeat_days=?, notes=?, assignee=? WHERE id=? AND archived=0",
+                                (*values[:3], *values[2:], item_id))
         elif action == "chore.archive":
             db.execute("UPDATE chores SET archived = 1 WHERE id = ?", (item_id,))
         elif action in ("chore.complete", "chore.skip", "chore.snooze"):
@@ -465,6 +475,8 @@ class Norden:
         elif action.startswith(("event.", "pantry.", "reference.")):
             self.update_household(db, action, data, item_id)
         elif action == "device.save":
+            if not self.monitor_lan:
+                raise RequestError("Local network monitoring is disabled on this server.", "403 Forbidden")
             address = self.local_address(field(data, "address", 15))
             mode = choice(data, "mode", ("ping", "tcp"))
             port = integer(data, "port", 1, 65535) if mode == "tcp" else None
@@ -474,7 +486,7 @@ class Norden:
                     raise RequestError("Norden can monitor up to 16 devices.")
                 db.execute("INSERT INTO devices(name, kind, address, port) VALUES (?, ?, ?, ?)", values)
             else:
-                db.execute("UPDATE devices SET name = ?, kind = ?, address = ?, port = ?, status = 'pending', checked_at = NULL, latency = NULL WHERE id = ? AND builtin = 0", (*values, item_id))
+                update_existing(db, "UPDATE devices SET name=?, kind=?, address=?, port=?, status='pending', checked_at=NULL, latency=NULL WHERE id=? AND builtin=0", (*values, item_id))
         elif action == "device.delete":
             db.execute("DELETE FROM devices WHERE id = ? AND builtin = 0", (item_id,))
         else:
@@ -512,7 +524,7 @@ class Norden:
             if item_id is None:
                 db.execute("INSERT INTO household_events(name,kind,day,start_time,repeat,reminder,notes,updated_at) VALUES (?,?,?,?,?,?,?,?)", values)
             else:
-                db.execute("UPDATE household_events SET name=?,kind=?,day=?,start_time=?,repeat=?,reminder=?,notes=?,updated_at=? WHERE id=?", (*values, item_id))
+                update_existing(db, "UPDATE household_events SET name=?,kind=?,day=?,start_time=?,repeat=?,reminder=?,notes=?,updated_at=? WHERE id=?", (*values, item_id))
         elif action == "pantry.save":
             values = (
                 field(data, "name", 90), field(data, "quantity", 40, False), choice(data, "kind", PANTRY_TYPES),
@@ -521,13 +533,13 @@ class Norden:
             if item_id is None:
                 db.execute("INSERT INTO pantry(name,quantity,kind,use_by,notes) VALUES (?,?,?,?,?)", values)
             else:
-                db.execute("UPDATE pantry SET name=?,quantity=?,kind=?,use_by=?,notes=? WHERE id=?", (*values, item_id))
+                update_existing(db, "UPDATE pantry SET name=?,quantity=?,kind=?,use_by=?,notes=? WHERE id=?", (*values, item_id))
         elif action == "reference.save":
             values = (field(data, "name", 100), choice(data, "kind", REFERENCE_TYPES), field(data, "notes", 4000), utc_now())
             if item_id is None:
                 db.execute("INSERT INTO reference_entries(name,kind,notes,updated_at) VALUES (?,?,?,?)", values)
             else:
-                db.execute("UPDATE reference_entries SET name=?,kind=?,notes=?,updated_at=? WHERE id=?", (*values, item_id))
+                update_existing(db, "UPDATE reference_entries SET name=?,kind=?,notes=?,updated_at=? WHERE id=?", (*values, item_id))
         elif action == "event.delete":
             db.execute("DELETE FROM household_events WHERE id = ?", (item_id,))
         elif action == "pantry.delete":
@@ -571,8 +583,11 @@ class Norden:
                 return
             with closing(self.connect()) as db:
                 devices = [dict(row) for row in db.execute("SELECT * FROM devices ORDER BY id")]
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                results = list(pool.map(self.probe, devices))
+            if self.monitor_lan:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(self.probe, devices))
+            else:
+                results = [("unavailable", utc_now(), None, row["id"], row["address"], row["port"]) for row in devices]
             with closing(self.connect()) as db, db:
                 db.executemany(
                     "UPDATE devices SET status = ?, checked_at = ?, latency = ? WHERE id = ? AND address = ? AND port IS ?",
@@ -615,7 +630,8 @@ class Norden:
             if not 0 < size <= BODY_LIMIT:
                 raise RequestError("The change is too large or empty.", "413 Payload Too Large")
             data = json.loads(environ["wsgi.input"].read(size))
-        except (ValueError, UnicodeError):
+            json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (ValueError, UnicodeError, RecursionError):
             raise RequestError("The change could not be read.") from None
         if not isinstance(data, dict) or not isinstance(data.get("action"), str) or not isinstance(data.get("data"), dict):
             raise RequestError("Send an action and its data.")
@@ -645,7 +661,8 @@ class Norden:
                 ])
                 return [body]
             elif path == "/api/state" and method == "GET":
-                with closing(self.connect()) as db:
+                with closing(self.connect()) as db, db:
+                    db.execute("BEGIN")
                     payload = self.snapshot(db)
             elif path == "/api/history" and method == "GET":
                 before = parse_qs(environ.get("QUERY_STRING", "")).get("before", [""])[0]
@@ -714,7 +731,7 @@ class Norden:
                     today = query.get("day", [date.today().isoformat()])[0]
                     today = calendar_date({"day": today}, "day").isoformat()
                     if path == "health":
-                        dose_day = calendar_date({"day": query.get("dose_day", [today])[0]}, "day").isoformat()
+                        dose_day = private_day({"day": query.get("dose_day", [today])[0]})
                         return health.snapshot(db, owner, today, dose_day)
                     return {"items": finance.reminders(db, owner, today)}
                 if path == "finance.ics":
@@ -737,10 +754,11 @@ def main():
     parser.add_argument("--port", type=int, default=8091)
     parser.add_argument("--public-hosts", default=os.environ.get("NORDEN_PUBLIC_HOSTS", ""))
     parser.add_argument("--require-https", action="store_true", default=os.environ.get("NORDEN_REQUIRE_HTTPS") == "1")
+    parser.add_argument("--no-lan-monitor", action="store_true", default=os.environ.get("NORDEN_DISABLE_LAN_MONITOR") == "1")
     parser.add_argument("--setup-code", action="store_true", help="Print a one-time owner setup code from this terminal")
     parser.add_argument("--reset-password", metavar="USERNAME", help="Reset an account password locally")
     args = parser.parse_args()
-    app = Norden(args.db, args.lan, args.router, args.public_hosts.split(","), args.require_https)
+    app = Norden(args.db, args.lan, args.router, args.public_hosts.split(","), args.require_https, not args.no_lan_monitor)
     if args.setup_code:
         try:
             print(accounts.issue_setup_code(app))
@@ -761,7 +779,8 @@ def main():
         return
     threading.Thread(target=app.monitor, daemon=True, name="network-status").start()
     serve(app, host="127.0.0.1", port=args.port, threads=4, connection_limit=48, max_request_body_size=BODY_LIMIT,
-          trusted_proxy="127.0.0.1", trusted_proxy_headers={"x-forwarded-proto", "x-forwarded-for"})
+          trusted_proxy="127.0.0.1", trusted_proxy_headers={"x-forwarded-proto", "x-forwarded-for"},
+          channel_timeout=30, cleanup_interval=10, ident="Norden")
 
 
 if __name__ == "__main__":

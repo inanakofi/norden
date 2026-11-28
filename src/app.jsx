@@ -53,6 +53,23 @@ async function request(path, options) {
   return data;
 }
 
+class ViewErrorBoundary extends React.Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <section className="panel full-panel">
+      <h1>Couldn’t open this view</h1>
+      <p>Reload Norden to get the latest version.</p>
+      <Button onClick={() => window.location.reload()}>Reload Norden</Button>
+    </section>;
+  }
+}
+
 export function App() {
   const [page, setPage] = useState(currentPage);
   const [data, setData] = useState(null);
@@ -263,7 +280,7 @@ export function App() {
     reminders: userId && reminders.userId === userId ? reminders.items : [],
     logExpense,
   };
-  const menuPages = pages.filter(({ subpage }) => !subpage);
+  const menuPages = pages.filter(({ id, subpage }) => !subpage && (id !== 'network' || data?.monitor_lan !== false));
   function pageLink({ id, title, icon: Icon }) {
     const active = id === page.id || (id === 'groceries' && page.id === 'shopping');
     return <a href={`#${id}`} key={id} aria-current={active ? 'page' : undefined}>
@@ -311,10 +328,10 @@ export function App() {
           <span>{data ? 'Connection lost. Showing the last loaded changes.' : 'Couldn’t connect to the home server.'}</span>
           <Button tone="secondary" onClick={sync}>Retry</Button>
         </div>}
-        {data ? <Suspense fallback={<p role="status">Loading view…</p>}>
+        {data ? <ViewErrorBoundary key={page.id}><Suspense fallback={<p role="status">Loading view…</p>}>
           <View key={page.id + (page.private ? String(userId || 'guest') : '')} data={data} today={today} open={open} act={act}
             refreshNetwork={refreshNetwork} checking={checking} serverName={serverName} auth={auth} submit={submit} />
-        </Suspense> :
+        </Suspense></ViewErrorBoundary> :
           connection === 'loading' && <div className="loading-layout" role="status">
             <span className="visually-hidden">Loading Norden</span>
             <div className="skeleton skeleton-heading" /><div className="skeleton skeleton-hero" />

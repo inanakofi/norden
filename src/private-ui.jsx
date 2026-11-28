@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { LockKey, PencilSimple, Trash } from '@phosphor-icons/react';
 import { Button, Dialog, FormField, IconButton, PageHeading, SelectOptions } from './ui.jsx';
 import { privateRequest } from './private-api.js';
@@ -34,31 +34,24 @@ export function ConfirmRemove({ record, onClose, onSubmit }) {
 export function usePrivateData(path, refreshSession) {
   const [state, setState] = useState(null);
   const [error, setError] = useState('');
+  const sequence = useRef(0);
   const load = useCallback(async () => {
+    const request = ++sequence.current;
     setError('');
     try {
       const result = await privateRequest(path);
-      setState({ path, result });
+      if (request === sequence.current) setState({ path, result });
     } catch (failure) {
+      if (request !== sequence.current) return;
       if (failure.status === 401) await refreshSession();
-      setError(failure.message);
+      if (request === sequence.current) setError(failure.message);
     }
   }, [path, refreshSession]);
 
   useEffect(() => {
-    let active = true;
-    privateRequest(path).then((result) => {
-      if (active) {
-        setState({ path, result });
-        setError('');
-      }
-    }, async (failure) => {
-      if (!active) return;
-      if (failure.status === 401) await refreshSession();
-      if (active) setError(failure.message);
-    });
-    return () => { active = false; };
-  }, [path, refreshSession]);
+    load();
+    return () => { sequence.current++; };
+  }, [load]);
   return [state?.path === path ? state.result : null, load, error];
 }
 

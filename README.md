@@ -52,7 +52,7 @@ ssl_certificate_key /data/data/com.termux/files/home/norden/tls/norden-key.pem;
 
 ## HTTPS on a VPS
 
-Point a domain name such as `norden.example.com` at the VPS, install Caddy, and allow ports 80 and 443 through the firewall. Keep the Python backend on its default loopback address. Run it as a dedicated user with a private data directory and start it with `NORDEN_PUBLIC_HOSTS=norden.example.com NORDEN_REQUIRE_HTTPS=1 python server.py --db /path/to/norden.sqlite3`. For a persistent installation set the same variables in your service manager. Use the following Caddyfile with the absolute path to your frontend build.
+Point a domain name such as `norden.example.com` at the VPS, install Caddy, and allow ports 80 and 443 through the firewall. Keep the Python backend on its default loopback address. Run it as a dedicated user with a private data directory and start it with `NORDEN_PUBLIC_HOSTS=norden.example.com NORDEN_REQUIRE_HTTPS=1 NORDEN_DISABLE_LAN_MONITOR=1 python server.py --db /path/to/norden.sqlite3`. This disables local device checks on the VPS. For a persistent installation set the same variables in your service manager. Use the following Caddyfile with the absolute path to your frontend build.
 
 ```caddyfile
 norden.example.com {

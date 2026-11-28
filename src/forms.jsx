@@ -3,7 +3,7 @@ import {
   Archive, ArrowRight, Basket, BookOpen, CalendarBlank, CookingPot, ListChecks, PencilSimple, Plus,
   Trash, WifiHigh,
 } from '@phosphor-icons/react';
-import { dateKey, shortDate } from './dates.js';
+import { shortDate } from './dates.js';
 import { AISLES, Button, CATEGORIES, DEVICE_TYPES, Dialog, FormField, IconButton, SelectOptions, SLOTS } from './ui.jsx';
 import { RecipeMark } from './views.jsx';
 import { ExtraDialog } from './household-forms.jsx';
@@ -64,7 +64,7 @@ export function HouseholdDialog({ model, data, today, open, close, submit, act }
       ['event', 'Household event', CalendarBlank],
       ['pantry', 'Food to use first', Archive],
       ['reference', 'Home reference', BookOpen],
-      ['device', 'Network device', WifiHigh],
+      ...(data.monitor_lan === false ? [] : [['device', 'Network device', WifiHigh]]),
     ];
     return <Dialog title="Quick add" icon={Plus} onClose={close}>
       <div className="quick-choices">
@@ -146,6 +146,8 @@ export function HouseholdDialog({ model, data, today, open, close, submit, act }
       <p className="confirm-copy">Save a recipe first so you can add it to your plan.</p>
       <Button icon={Plus} onClick={() => open({ kind: 'recipe' })}>Save a recipe</Button>
     </Dialog>;
+    const defaultDay = model.day || today;
+    const firstOpenSlot = SLOTS.find((slot) => !data.meals.some((meal) => meal.day === defaultDay && meal.slot === slot));
     return <Dialog title={item ? 'Reschedule meal' : 'Plan a meal'} icon={CalendarBlank} onClose={close} submitLabel="Save meal"
       onSubmit={(fields) => submit('meal.save', withId(item, {
         ...Object.fromEntries(fields), recipe_id: Number(fields.get('recipe_id')),
@@ -154,8 +156,8 @@ export function HouseholdDialog({ model, data, today, open, close, submit, act }
         {data.recipes.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.name}</option>)}
       </select></FormField>
       <div className="form-columns">
-        <FormField label="Date"><input name="day" type="date" required defaultValue={model.day || dateKey()} /></FormField>
-        <FormField label="Meal"><select name="slot" defaultValue={model.slot || 'Dinner'}><SelectOptions values={SLOTS} /></select></FormField>
+        <FormField label="Date"><input name="day" type="date" required defaultValue={defaultDay} /></FormField>
+        <FormField label="Meal"><select name="slot" defaultValue={model.slot || firstOpenSlot || 'Dinner'}><SelectOptions values={SLOTS} /></select></FormField>
       </div>
       <FormField label="Prep date" help="Leave blank to do the prep on the meal day.">
         <input name="prep_day" type="date" defaultValue={item?.prep_day || ''} />

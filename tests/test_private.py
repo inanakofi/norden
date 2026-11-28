@@ -164,6 +164,20 @@ class PrivateRoutes(unittest.TestCase):
         with closing(self.app.connect()) as db:
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_monthly_renewal_preserves_billing_day_after_february(self):
+        _, _, headers = self.setup_owner()
+        owner = self.cookie(headers)
+        self.assertEqual(self.private("finance", owner, "currency.save", {"currency": "GHS"})[0], 200)
+        subscription = {"name": "Internet", "amount": "100", "months": 1, "day": "2027-01-30",
+                        "reminder_days": 7, "active": True, "price_day": "2027-01-30"}
+        self.assertEqual(self.private("finance", owner, "subscription.save", subscription)[0], 200)
+        row = self.private("finance", owner)[1]["subscriptions"][0]
+        for before, after in (("2027-01-30", "2027-02-28"), ("2027-02-28", "2027-03-30")):
+            change = {"id": row["id"], "expected_day": before}
+            self.assertEqual(self.private("finance", owner, "subscription.advance", change)[0], 200)
+            self.assertEqual(self.private("finance", owner, "subscription.advance", change)[0], 409)
+            self.assertEqual(self.private("finance", owner)[1]["subscriptions"][0]["day"], after)
+
 
 if __name__ == "__main__":
     unittest.main()

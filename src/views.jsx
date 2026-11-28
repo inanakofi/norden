@@ -95,7 +95,7 @@ export function Overview({ data, today, open, act, refreshNetwork, checking, aut
         </div> : <Empty title="Dinner is open." action="Plan a meal" onAction={() => open({ kind: 'meal', day: today })} />}
         <TextLink route="meals">Recipes & weekly plan</TextLink>
       </article>
-      <article className="panel network-card">
+      {data.monitor_lan !== false && <article className="panel network-card">
         <CardHeader icon={WifiHigh} title="Home network" route="network" />
         <p className="card-summary">{online} of {data.devices.length} reachable</p>
         <ul className="network-preview">
@@ -106,7 +106,7 @@ export function Overview({ data, today, open, act, refreshNetwork, checking, aut
         <button className="subtle-action" type="button" onClick={refreshNetwork} disabled={checking}>
           <ArrowClockwise size={17} aria-hidden="true" /> {checking ? 'Checking…' : 'Check devices'}
         </button>
-      </article>
+      </article>}
     </div>
   </>;
 }
@@ -282,6 +282,7 @@ export function Chores({ data, today, open, act }) {
 }
 
 export function Network({ data, open, refreshNetwork, checking, serverName }) {
+  if (data.monitor_lan === false) return <PageHeading title="Home network" description="Local network monitoring is disabled on this server." />;
   const checks = data.devices.map((device) => device.checked_at).filter(Boolean).sort();
   const checked = checks.at(-1);
   const reachable = data.devices.filter((device) => device.status === 'online').length;

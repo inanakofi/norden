@@ -1,9 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Run from an unpacked release on the Alcatel's Termux account.
+# Run from an unpacked release in Termux.
 set -Eeuo pipefail
 umask 077
 
-prefix=/data/data/com.termux/files/usr
+prefix="${PREFIX:-/data/data/com.termux/files/usr}"
 export PATH="$prefix/bin:$PATH"
 release=$(cd "$(dirname "$0")" && pwd)
 base="$HOME/norden"
@@ -13,6 +13,11 @@ boot="$HOME/.termux/boot/start-norden"
 lan="${NORDEN_LAN:-192.168.0.0/24}"
 router="${NORDEN_ROUTER:-192.168.0.1}"
 mkdir -p "$run" "$base/data" "${boot%/*}"
+exec 9>"$run/deploy.lock"
+if ! flock -n 9; then
+    echo "Another Norden deployment is in progress." >&2
+    exit 2
+fi
 
 case "$release" in "$base"/releases/*) ;; *) echo "Unpack the release into $base/releases first." >&2; exit 2 ;; esac
 test -r "$release/dist/index.html"
@@ -30,6 +35,7 @@ previous=$(readlink -f "$base/current" 2>/dev/null || true)
 if [[ -f "$nginx_config" ]]; then cp -p "$nginx_config" "$txn/nginx-before"; fi
 if [[ -f "$boot" ]]; then cp -p "$boot" "$txn/boot-before"; fi
 changed=0
+started_nginx=0
 
 stop_api() {
     local pid command
@@ -54,7 +60,7 @@ point_to() {
 }
 
 start_api() {
-    nohup "$boot" </dev/null >/dev/null 2>&1 &
+    nohup "$boot" </dev/null >/dev/null 2>&1 9>&- &
 }
 
 cleanup() {
@@ -62,6 +68,7 @@ cleanup() {
     if (( code != 0 && changed )); then
         set +e
         stop_api
+        if (( started_nginx )); then nginx -s quit -c "$nginx_config"; fi
         if [[ -f "$txn/nginx-before" ]]; then cp -p "$txn/nginx-before" "$nginx_config"; else rm -f "$nginx_config"; fi
         if [[ -d "$previous" ]]; then point_to "$previous"; else rm -f "$base/current"; fi
         if [[ -f "$txn/boot-before" ]]; then
@@ -72,7 +79,7 @@ cleanup() {
         fi
         if [[ -f "$nginx_config" ]]; then nginx -s reload -c "$nginx_config"; fi
     fi
-    rm -f "$txn/nginx-before" "$txn/nginx-before-install" "$txn/boot-before" "$txn/nginx-candidate" "$txn/boot-candidate" "$txn/next" "$txn/db-backup"
+    rm -f "$txn/nginx-before" "$txn/nginx-before-install" "$txn/boot-before" "$txn/nginx-candidate" "$txn/boot-candidate" "$txn/next" "$txn/db-backup" "$txn/previous-assets"
     rmdir "$txn"
     return "$code"
 }
@@ -129,6 +136,22 @@ grep -Fq 'proxy_pass http://127.0.0.1:8091;' "$txn/nginx-candidate"
 grep -Fq 'proxy_set_header X-Forwarded-Proto $scheme;' "$txn/nginx-candidate"
 nginx -t -c "$txn/nginx-candidate"
 
+# Keep the prior build's hashed assets available to browsers opened before a deploy.
+for asset in "$release/dist/assets/"*; do basename "$asset"; done > "$release/current-assets.txt"
+if [[ -d "$previous/dist/assets" && -d "$release/dist/assets" ]]; then
+    if [[ -r "$previous/current-assets.txt" ]]; then
+        names_file="$previous/current-assets.txt"
+    else
+        names_file="$txn/previous-assets"
+        for asset in "$previous/dist/assets/"*; do basename "$asset"; done > "$names_file"
+    fi
+    while IFS= read -r name; do
+        if [[ -f "$previous/dist/assets/$name" && ! -e "$release/dist/assets/$name" ]]; then
+            cp -p "$previous/dist/assets/$name" "$release/dist/assets/$name"
+        fi
+    done < "$names_file"
+fi
+
 cat > "$txn/boot-candidate" <<BOOT
 #!$prefix/bin/bash
 set -eu
@@ -177,9 +200,13 @@ done
 curl -fsS --max-time 2 http://127.0.0.1:8091/api/health >/dev/null
 cp -p "$txn/nginx-candidate" "$nginx_config"
 if [[ -f "$txn/nginx-before" ]]; then
-    nginx -s reload -c "$nginx_config" || nginx -c "$nginx_config"
+    if ! nginx -s reload -c "$nginx_config"; then
+        nginx -c "$nginx_config" 9>&-
+        started_nginx=1
+    fi
 else
-    nginx -c "$nginx_config"
+    nginx -c "$nginx_config" 9>&-
+    started_nginx=1
 fi
 for _ in {1..12}; do
     if curl -fsS --max-time 2 http://127.0.0.1:8080/api/health >/dev/null; then break; fi
