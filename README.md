@@ -1,85 +1,87 @@
-# Norden
+<p align="center"><img src="public/norden-icon.svg" width="64" height="64" alt=""></p>
 
-Norden is a shared household dashboard. SQLite on the server stores groceries, saved recipes, meal prep, assigned chores, household events, food to use up, home reference notes, and network devices. Anyone who can reach the dashboard on the household network can edit it.
+<h1 align="center">Norden</h1>
 
-## Development
+<p align="center"><strong>A self-hosted dashboard for everyday life at home.</strong></p>
 
-Install the frontend dependencies with `npm ci` and Python dependencies with `python -m pip install -r requirements.txt`. Run `python server.py` and `npm run dev` in separate terminals. The dev server forwards `/api` requests to the Python process. Use `npm run catalog` after editing the original home-kitchen adaptations and reference links in `recipe_data.py`.
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/deployment.md">Deployment</a> ·
+  <a href="docs/remote-access.md">Remote access</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
 
-Run `python -m unittest discover -s tests -v` to test account setup, record isolation, session revocation, and the private workflows.
+Norden gives a household one place to plan meals, shop, and keep track of chores and appointments. It runs on an Android phone with Termux or on a Linux server. The shared tools open directly in a browser. Members can sign in to keep their finances and health records private from other household accounts.
 
-## Phone deployment
+<p align="center"><img src="docs/dashboard.webp" width="1000" alt="Norden’s Home overview with this week’s meal plan, shared groceries, and due chores"></p>
 
-Build the frontend with `npm ci && npm run build` on a computer. On Termux, install Nginx and Python with `pkg install nginx python python-pip`. Transfer `dist/`, the top-level `*.py` files, `deploy.sh`, and the Waitress 3.0.2 wheel to a fresh release directory under `~/norden/releases/`. Get the wheel with `python -m pip download --only-binary=:all: --no-deps waitress==3.0.2`. Run `bash deploy.sh` from that release for a first install or update. The script verifies the wheel, backs up an existing database, starts the loopback API, and configures Nginx. It also writes a boot script for users who have Termux:Boot installed.
+## Features
 
-The app is served on port 8080. Persistent data is in `~/norden/data/norden.sqlite3`. The sample grocery entries, recipes, meal, and chores are added only when a new database is initialized. Browsing the catalog leaves saved recipes untouched until a recipe is saved or planned. Network checks target the configured local IPv4 subnet and the phone's built-in services. Set `NORDEN_LAN` and `NORDEN_ROUTER` at deployment if the phone moves to another network.
+| Shared household tools | What you can do |
+| --- | --- |
+| **Today and calendar** | See dinner, meal prep, due chores, and events. Export household events and their reminders to a personal calendar as an `.ics` file. |
+| **Groceries and shopping** | Share a list, check off items by aisle, undo a check-off, and get suggestions from completed trips. |
+| **Meals and recipes** | Plan meals for the week, schedule prep, and send ingredients to the grocery list. Browse 100 Ghanaian and 20 international recipes, including several versions of jollof and light soup. |
+| **Chores and maintenance** | Assign chores, snooze a due date, or skip one occurrence of a repeating chore. Review completion and skip history. |
+| **Use it first** | Track leftovers, opened ingredients, and freezer items. Find recipes that use what you already have. |
+| **Home reference and network** | Look up bin schedules, appliance details, and maintenance notes. Check local device reachability by ping or TCP when network monitoring is enabled. |
 
-Calendar dates and event times stay local. The `.ics` download includes household events, repeat rules, and reminders for import into a personal calendar. Import an updated copy when the household schedule changes.
+| Private tools | What you can do |
+| --- | --- |
+| **Finance** | Set monthly limits by category, log expenses, link a receipt to a shopping trip, and record actual bill payments. Track subscription prices and renewals, compare monthly equivalents, and export renewal reminders. |
+| **Health** | Chart weight, blood pressure, blood glucose, and BMI. Track prescribed medication schedules, doses, and refills. Log periods and ovulation observations, view estimated cycle windows, and browse sourced exercise and health guides. Cycle estimates are for journaling. |
 
-## Account setup and private tools
+## Quick start
 
-The shared household pages work without an account. Finance and Health use local accounts. To create the first owner, generate a one-time code in the server terminal and enter it in the **Account** page. The code expires in 30 minutes. Running the command again replaces an unused code.
+Try Norden locally with **Python 3.9 or newer** and **Node.js 20.19+ on the 20.x line, or 22.12 and newer**. Check out the repository, then run these commands from its root.
 
 ```sh
-# Termux deployment
-cd "$HOME/norden/current"
-PYTHONPATH="$PWD/vendor" python server.py --db "$HOME/norden/data/norden.sqlite3" --setup-code
-
-# Regular Python installation, from the project directory
-python server.py --db /path/to/norden.sqlite3 --setup-code
+npm ci
+python -m pip install -r requirements.txt
 ```
 
-The owner can create a member invitation in **Account** and share the username and one-time code privately. The member chooses **I have an invitation** on the sign-in screen, enters the code within 24 hours, and chooses a password. The owner manages accounts. Finance and Health queries are always scoped to the signed-in user, including exports and reminders. An operator with access to the host or its database and backups can access the underlying data. Protect the database and backups with host filesystem permissions. Run the same terminal command with `--reset-password USERNAME` in place of `--setup-code` to reset a password and end that account’s sessions.
+Run `python server.py` in one terminal and `npm run dev` in another. Open the local URL Vite prints, usually `http://127.0.0.1:5173`. Vite forwards API requests to Python on port `8091`. The first run creates `norden.sqlite3` and seeds a few sample household records.
 
-- **Finance** has one currency per account, monthly category limits, expenses, bill payments linked to the expense log, subscription price history, and private upcoming renewal reminders. After finishing a shopping trip, select **Log receipt total** to link a personal expense to that shared trip. To receive reminder alerts with Norden closed, import the private renewal export into a personal calendar that supports alarms.
-- **Health** has weight, blood pressure, glucose, and BMI trends, medication schedules and dose history, plus optional period and ovulation tracking. Cycle estimates are approximate and intended for journaling. General tips link to their source guidance.
+## Documentation
 
-HTTP supports all features on a trusted home network. Passwords, sessions, and records are unencrypted in transit over HTTP. Use HTTPS for remote access or when the home network is shared with devices you don't trust.
+| Guide | What it covers |
+| --- | --- |
+| [Deployment](docs/deployment.md) | Termux and Nginx from scratch, Linux VM and VPS setup, HTTPS, backups, and updates. |
+| [Owner setup code](docs/deployment.md#generate-the-owner-setup-code) | Generate the first code on the server, create the owner account, and invite members. |
+| [Security advisory](SECURITY.md) | Local HTTP and HTTPS, remote access, account privacy, and handling sensitive records. |
+| [Tailscale and Twingate](docs/remote-access.md) | Private access away from home, for a phone or Linux host. |
+| [License](LICENSE) | MIT license for Norden. |
 
-## HTTPS on a home network
+## Privacy and accounts
 
-1. Reserve the phone's IP address in the router. Generate a locally trusted certificate and key with `mkcert -cert-file norden.pem -key-file norden-key.pem 192.168.0.8`, using your phone’s IP. Set up mkcert’s local CA first with `mkcert -install`. Install only the public root certificate on each client that should trust this site. Keep the CA private key on the machine where you created it. [mkcert documentation](https://github.com/FiloSottile/mkcert)
-2. Copy the server certificate and server key to Termux, for example under `~/norden/tls/`. Restrict the key with `chmod 600 ~/norden/tls/norden-key.pem`.
-3. In `$PREFIX/etc/nginx/alcatel-web.conf`, add these directives to the Norden `server` block. Replace the path with an absolute path. Keep the existing `/api/` block and its forwarded scheme and address headers.
+| Role | Access |
+| --- | --- |
+| **Guest** | Shared household tools, including edits to shared data. |
+| **Member** | Shared tools and their own finance and health records. |
+| **Owner** | Member access plus invitations and account management. |
 
-```nginx
-listen 8443 ssl;
-ssl_certificate /data/data/com.termux/files/home/norden/tls/norden.pem;
-ssl_certificate_key /data/data/com.termux/files/home/norden/tls/norden-key.pem;
+Use the host terminal to [generate the owner setup code](docs/deployment.md#generate-the-owner-setup-code). Records are stored on your server. See the [security advisory](SECURITY.md) before giving anyone outside your home network access.
+
+## Development and configuration
+
+Norden uses React and Vite in the browser, with a Python and Waitress API backed by SQLite. The [recipe catalog source](recipe_data.py) contains the home-kitchen adaptations and source references. Run `npm run catalog` after changing it.
+
+| Setting | Purpose |
+| --- | --- |
+| `NORDEN_SERVER_NAME` | Override the detected host name. In Termux, you can also put the name in `~/norden/server-name`. Remove the override to restore detection. |
+| `NORDEN_LAN` and `NORDEN_ROUTER` | Set the phone’s monitored subnet and router at deploy time. A regular Python installation can use `--lan` and `--router`. |
+| `NORDEN_PUBLIC_HOSTS` | Allow one or more comma-separated hostnames when using a reverse proxy. |
+| `NORDEN_REQUIRE_HTTPS=1` | Require HTTPS for private routes. |
+| `NORDEN_DISABLE_LAN_MONITOR=1` | Disable local device monitoring. Suitable for VPS deployments. |
+
+On Termux, the startup script reads runtime environment settings from `~/norden/server.env`. Apply changes by restarting the API or redeploying.
+
+Run the automated tests and a production build from the repository root.
+
+```sh
+python -m unittest discover -s tests -v
+npm run build
 ```
 
-4. Run `nginx -t -c "$PREFIX/etc/nginx/alcatel-web.conf"` and then `nginx -s reload -c "$PREFIX/etc/nginx/alcatel-web.conf"`. Open `https://192.168.0.8:8443` and sign in. Set `NORDEN_REQUIRE_HTTPS=1` in `~/norden/server.env` and redeploy or restart the Norden API if you want to block private access over HTTP while leaving the shared household pages available. [Nginx HTTPS guide](https://nginx.org/en/docs/http/configuring_https_servers.html)
-
-## HTTPS on a VPS
-
-Point a domain name such as `norden.example.com` at the VPS, install Caddy, and allow ports 80 and 443 through the firewall. Keep the Python backend on its default loopback address. Run it as a dedicated user with a private data directory and start it with `NORDEN_PUBLIC_HOSTS=norden.example.com NORDEN_REQUIRE_HTTPS=1 NORDEN_DISABLE_LAN_MONITOR=1 python server.py --db /path/to/norden.sqlite3`. This disables local device checks on the VPS. For a persistent installation set the same variables in your service manager. Use the following Caddyfile with the absolute path to your frontend build.
-
-```caddyfile
-norden.example.com {
-    handle /api/* {
-        reverse_proxy 127.0.0.1:8091 {
-            header_up X-Forwarded-Proto {scheme}
-            header_up X-Forwarded-For {remote_host}
-        }
-    }
-    handle {
-        root * /srv/norden/dist
-        try_files {path} /index.html
-        file_server
-    }
-}
-```
-
-Caddy obtains and renews the public certificate and redirects HTTP to HTTPS. Use a private VPN or put an access gate on the whole site if only household members should access it. Anyone who can reach an unrestricted public deployment can still edit shared household pages. [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https)
-
-## Server display name
-
-At startup, Norden uses the Android marketing name when available, otherwise it uses the Android manufacturer and model or the hostname of a non-Android server. If the detected name is missing or generic, Norden displays **Norden server**.
-
-On Termux, write a custom name to `~/norden/server-name`, for example `printf '%s\n' 'Household Hub' > ~/norden/server-name`, then redeploy or restart the Norden service. Remove the file or leave it empty to restore automatic detection. For a regular Python installation, set `NORDEN_SERVER_NAME` in the service environment and restart it.
-
-## Design asset
-
-`public/norden-kitchen.webp` was generated with the built-in ImageGen tool and encoded as WebP for deployment.
-
-> Create a single realistic editorial architecture photograph for a premium Nordic household dashboard cover, wide horizontal landscape 3:2. A serene Scandinavian kitchen, dark muted evergreen built-in cabinetry on the left in shadow, beautiful daylight from a tall window on the right, honey oak countertops and a pale limestone kitchen island with two green pears and simple ceramic bowls, one leafy olive branch, refined minimalism and physical texture, photographed on a real architectural editorial shoot. Composition has deepest dark pine-green shadows on the left third, main photograph interest centered towards the right, calm natural shadows and highlights. No people, no text, no logos, no graphic elements, no collage, no UI. Sophisticated color grading, restrained and quiet, not stock-smiling generic.
+The dashboard screenshot uses sample records. The kitchen illustration was generated with ImageGen and is included as [a WebP asset](public/norden-kitchen.webp).
